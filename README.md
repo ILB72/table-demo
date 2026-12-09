@@ -6,7 +6,7 @@
 
 ## 데모 페이지
 
-[기존 GitHub Pages 데모](https://ilb72.github.io/table-demo/)
+[웨이팅 데모 (Vercel)](https://table-waiting-demo.vercel.app/) · [기존 GitHub Pages 데모](https://ilb72.github.io/table-demo/)
 
 ## 웨이팅
 
@@ -31,7 +31,8 @@ flutter build web --release --base-href /
 flutter run --dart-define=SUPABASE_URL=https://PROJECT.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=PUBLIC_KEY
 ```
 
-매장 관리자 계정은 Supabase Auth에서 생성하고 해당 사용자 UUID와 매장 ID를 `wait_managers`에 연결해야 합니다. 현재 기본 Supabase 프로젝트는 샘플 데이터 전용입니다.
+매장 관리자 계정은 Supabase Auth에서 생성하고 해당 사용자 UUID와 매장 ID를 `wait_managers`에 연결해야 합니다. 현재 기본 Supabase 프로젝트는 샘플 데이터 전용입니다. Vercel 배포는 빌드 결과를 담은 `vercel-deploy` 브랜치를 사용하므로 소스의 `main`만 변경해도 배포본이 자동 갱신되지 않습니다.
 
 iOS 빌드 및 시뮬레이터 테스트에는 macOS와 Xcode가 필요하며 이번 변경은 iOS에서 검증하지 않았습니다.
+
 
