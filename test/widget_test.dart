@@ -6,7 +6,7 @@ import 'package:table_demo/main.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'waiting_tutorial_seen': true});
     store.favorites.clear(); store.bookings.clear(); await store.load();
   });
   test('찜과 예약이 저장되고 취소 상태가 유지된다', () async {
