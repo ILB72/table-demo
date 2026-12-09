@@ -1,0 +1,659 @@
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _accent = Color(0xfff05a47);
+const supabaseUrl = String.fromEnvironment('SUPABASE_URL',
+    defaultValue: 'https://mqxrihugkynswnlkebvw.supabase.co');
+const supabaseKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY',
+    defaultValue: 'sb_publishable_0Qt2iDdqhD29VGx4Jo3J3w_1_lXDwSW');
+bool waitingReady = false;
+
+Future<void> initWaiting() async {
+  await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseKey);
+  waitingReady = true;
+}
+
+String _requestId() {
+  final r = Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  final h = b.map((n) => n.toRadixString(16).padLeft(2, '0')).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}
+
+class WaitingApi {
+  SupabaseClient get client => Supabase.instance.client;
+  Future<void>? _signing;
+  Future<void> identity() async {
+    if (client.auth.currentUser != null) return;
+    _signing ??= client.auth.signInAnonymously().then((_) {});
+    try {
+      await _signing;
+    } finally {
+      _signing = null;
+    }
+  }
+
+  Future<Map<String, dynamic>> summary(int store) async =>
+      Map<String, dynamic>.from(await client
+          .rpc('wait_store_summary', params: {'p_store': store}) as Map);
+  Future<void> join(
+      int store, int people, String channel, String request) async {
+    await identity();
+    await client.rpc('wait_join', params: {
+      'p_store': store,
+      'p_people': people,
+      'p_channel': channel,
+      'p_request': request
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> mine() async {
+    await identity();
+    return _list(await client.rpc('wait_my_tickets'));
+  }
+
+  Future<void> myAction(String id, String action) async => client
+      .rpc('wait_my_action', params: {'p_ticket': id, 'p_action': action});
+  Future<List<Map<String, dynamic>>> stores() async =>
+      _list(await client.rpc('wait_manager_stores'));
+  Future<List<Map<String, dynamic>>> list(int store) async =>
+      _list(await client.rpc('wait_manager_list', params: {'p_store': store}));
+  Future<void> managerAction(int store, String id, String action) async =>
+      client.rpc('wait_manager_action',
+          params: {'p_store': store, 'p_ticket': id, 'p_action': action});
+  Future<void> settings(int store, bool accepting, bool remoteOpen) async =>
+      client.rpc('wait_manager_settings', params: {
+        'p_store': store,
+        'p_accepting': accepting,
+        'p_remote_open': remoteOpen
+      });
+  List<Map<String, dynamic>> _list(dynamic v) =>
+      (v as List).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+}
+
+final waitingApi = WaitingApi();
+String waitingError(Object e) {
+  if (e is PostgrestException) return e.message;
+  if (e is AuthException) return '인증에 실패했습니다. 로그인 정보와 연결 상태를 확인해 주세요.';
+  return '연결하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+}
+
+String _status(String? value) => switch (value) {
+      'waiting' => '대기 중',
+      'called' => '입장 호출',
+      'seated' => '입장 완료',
+      'cancelled' => '취소됨',
+      _ => '확인 중'
+    };
+
+class WaitingJoinPage extends StatefulWidget {
+  final int storeId;
+  final String storeName;
+  final String channel;
+  const WaitingJoinPage(
+      {super.key,
+      required this.storeId,
+      required this.storeName,
+      this.channel = 'remote'});
+  @override
+  State<WaitingJoinPage> createState() => _WaitingJoinPageState();
+}
+
+class _WaitingJoinPageState extends State<WaitingJoinPage> {
+  int people = 2;
+  bool busy = false;
+  Map<String, dynamic>? summary;
+  String? error;
+  late final String requestId = _requestId();
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!waitingReady) {
+      setState(() => error = '웨이팅 서버에 연결하지 못했습니다.');
+      return;
+    }
+    try {
+      final s = await waitingApi.summary(widget.storeId);
+      if (mounted)
+        setState(() {
+          summary = s;
+          error = null;
+        });
+    } catch (e) {
+      if (mounted) setState(() => error = waitingError(e));
+    }
+  }
+
+  Future<void> _join() async {
+    setState(() => busy = true);
+    try {
+      await waitingApi.join(widget.storeId, people, widget.channel, requestId);
+      if (!mounted) return;
+      await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: const Text('웨이팅이 접수됐어요'),
+                  content: const Text(
+                      '내 웨이팅에서 순서를 확인할 수 있어요. 이 데모는 실제 식당에 전달되지 않습니다.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c),
+                        child: const Text('확인'))
+                  ]));
+      if (mounted)
+        Navigator.pushReplacement(context,
+            MaterialPageRoute(builder: (_) => const WaitingTicketsPage()));
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final remote = widget.channel == 'remote';
+    final open = summary != null &&
+        summary!['accepting'] == true &&
+        (!remote || summary!['remote_open'] == true);
+    return Scaffold(
+        appBar: AppBar(title: Text(remote ? '원격 웨이팅' : '현장 웨이팅')),
+        body: ListView(padding: const EdgeInsets.all(20), children: [
+          Text(widget.storeName,
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          Text(error ??
+              (summary == null
+                  ? '접수 상태 확인 중…'
+                  : open
+                      ? '현재 ${summary!['waiting_count']}팀 대기 중'
+                      : '현재 접수가 중지되어 있어요')),
+          if (error != null)
+            TextButton(onPressed: _load, child: const Text('다시 확인')),
+          const Divider(height: 42),
+          const Text('방문 인원',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Row(children: [
+            IconButton(
+                onPressed:
+                    people > 1 && !busy ? () => setState(() => people--) : null,
+                icon: const Icon(Icons.remove_circle_outline)),
+            Text('$people명', style: const TextStyle(fontSize: 18)),
+            IconButton(
+                onPressed:
+                    people < 8 && !busy ? () => setState(() => people++) : null,
+                icon: const Icon(Icons.add_circle_outline))
+          ]),
+          const SizedBox(height: 24),
+          const Text('시범 대기열입니다. 실제 식당과 연결되지 않으며 별도의 호출 알림은 발송되지 않습니다.',
+              style: TextStyle(color: Colors.black54, height: 1.5)),
+          const SizedBox(height: 12),
+          const Text(
+              '대기표는 이 기기의 브라우저에 연결됩니다. 데이터를 삭제하거나 다른 기기로 이동하면 다시 확인할 수 없습니다.',
+              style: TextStyle(color: Colors.black54, height: 1.5))
+        ]),
+        bottomNavigationBar: SafeArea(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: _accent,
+                        padding: const EdgeInsets.all(16)),
+                    onPressed: open && !busy ? _join : null,
+                    child: Text(busy ? '접수 중…' : '웨이팅 등록하기')))));
+  }
+}
+
+class WaitingTicketsPage extends StatefulWidget {
+  const WaitingTicketsPage({super.key});
+  @override
+  State<WaitingTicketsPage> createState() => _WaitingTicketsPageState();
+}
+
+class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
+  Timer? timer;
+  bool loading = true, busy = false, refreshing = false;
+  String? error;
+  List<Map<String, dynamic>> tickets = [];
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    timer = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      if (!waitingReady) throw StateError('offline');
+      final data = await waitingApi.mine();
+      if (mounted)
+        setState(() {
+          tickets = data;
+          error = null;
+          loading = false;
+        });
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = waitingError(e);
+          loading = false;
+        });
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  Future<void> _act(Map<String, dynamic> t, String action) async {
+    if (busy) return;
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: Text(
+                    action == 'cancel' ? '웨이팅을 취소할까요?' : '순서를 마지막으로 미룰까요?'),
+                content: Text(action == 'cancel'
+                    ? '취소하면 대기에서 빠집니다.'
+                    : '이 데모에서는 최대 3회 미룰 수 있습니다.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('돌아가기')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('확인'))
+                ]));
+    if (ok != true || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.myAction(t['id'] as String, action);
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: const Text('내 웨이팅'), actions: [
+        IconButton(onPressed: _load, icon: const Icon(Icons.refresh))
+      ]),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : error != null
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(error!),
+                  TextButton(onPressed: _load, child: const Text('다시 시도'))
+                ]))
+              : tickets.isEmpty
+                  ? const Center(child: Text('아직 웨이팅 내역이 없습니다'))
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                          padding: const EdgeInsets.all(20),
+                          children: [
+                            const Text('8초마다 상태를 확인합니다. 앱을 닫으면 호출 알림은 오지 않습니다.',
+                                style: TextStyle(color: Colors.black54)),
+                            const SizedBox(height: 12),
+                            ...tickets.map((t) {
+                              final state = t['status'] as String;
+                              final active =
+                                  state == 'waiting' || state == 'called';
+                              return Card(
+                                  color: Colors.white,
+                                  child: Padding(
+                                      padding: const EdgeInsets.all(16),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                                '${t['store_name']} · ${t['number']}번',
+                                                style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 19)),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                                '${_status(state)} · ${t['people']}명 · ${t['channel'] == 'remote' ? '원격' : '현장'}'),
+                                            if (state == 'waiting')
+                                              Text('앞에 ${t['ahead']}팀',
+                                                  style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: _accent)),
+                                            if (state == 'called')
+                                              const Text('매장에서 입장을 호출했어요.',
+                                                  style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: _accent)),
+                                            if (active)
+                                              Wrap(children: [
+                                                if (state == 'waiting')
+                                                  TextButton(
+                                                      onPressed: busy
+                                                          ? null
+                                                          : () => _act(
+                                                              t, 'postpone'),
+                                                      child: Text(
+                                                          '순서 미루기 (${t['postpone_count']}/3)')),
+                                                TextButton(
+                                                    onPressed: busy
+                                                        ? null
+                                                        : () =>
+                                                            _act(t, 'cancel'),
+                                                    child: const Text('취소'))
+                                              ])
+                                          ])));
+                            })
+                          ])));
+}
+
+class WaitingManagerPage extends StatefulWidget {
+  const WaitingManagerPage({super.key});
+  @override
+  State<WaitingManagerPage> createState() => _WaitingManagerPageState();
+}
+
+class _WaitingManagerPageState extends State<WaitingManagerPage> {
+  final email = TextEditingController(), password = TextEditingController();
+  bool busy = false, loading = true, refreshing = false;
+  String? error;
+  List<Map<String, dynamic>> shops = [], tickets = [];
+  int? selected;
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    timer = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    email.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      if (!waitingReady) throw StateError('offline');
+      if (waitingApi.client.auth.currentUser == null) {
+        if (mounted)
+          setState(() {
+            loading = false;
+            shops = [];
+          });
+        return;
+      }
+      final ss = await waitingApi.stores();
+      int? id = selected;
+      if (!ss.any((x) => x['id'] == id))
+        id = ss.isEmpty ? null : ss.first['id'] as int?;
+      final ts =
+          id == null ? <Map<String, dynamic>>[] : await waitingApi.list(id);
+      if (mounted)
+        setState(() {
+          shops = ss;
+          selected = id;
+          tickets = ts;
+          error = null;
+          loading = false;
+        });
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = waitingError(e);
+          loading = false;
+        });
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  Future<void> _login() async {
+    if (email.text.trim().isEmpty || password.text.isEmpty) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.client.auth.signInWithPassword(
+          email: email.text.trim(), password: password.text);
+      password.clear();
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    await waitingApi.client.auth.signOut();
+    if (mounted)
+      setState(() {
+        shops = [];
+        tickets = [];
+        selected = null;
+      });
+  }
+
+  Future<void> _action(Map<String, dynamic> t, String action) async {
+    if (busy || selected == null) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.managerAction(selected!, t['id'] as String, action);
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _settings(bool accept, bool remote) async {
+    if (busy || selected == null) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.settings(selected!, accept, remote);
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isManager = shops.isNotEmpty;
+    final s = isManager
+        ? shops.firstWhere((x) => x['id'] == selected,
+            orElse: () => shops.first)
+        : null;
+    return Scaffold(
+        appBar: AppBar(title: const Text('매장 웨이팅 관리'), actions: [
+          if (isManager)
+            IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          if (isManager)
+            TextButton(onPressed: _logout, child: const Text('로그아웃'))
+        ]),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : !waitingReady
+                ? const Center(child: Text('웨이팅 서버에 연결하지 못했습니다.'))
+                : !isManager
+                    ? ListView(padding: const EdgeInsets.all(20), children: [
+                        const Text('매장 관리자 로그인',
+                            style: TextStyle(
+                                fontSize: 22, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        const Text('관리자 권한이 부여된 계정으로 로그인해 주세요.'),
+                        const SizedBox(height: 16),
+                        TextField(
+                            controller: email,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration:
+                                const InputDecoration(labelText: '이메일')),
+                        TextField(
+                            controller: password,
+                            obscureText: true,
+                            decoration:
+                                const InputDecoration(labelText: '비밀번호')),
+                        const SizedBox(height: 20),
+                        FilledButton(
+                            onPressed: busy ? null : _login,
+                            child: const Text('로그인')),
+                        if (error != null) Text(error!),
+                        if (waitingApi.client.auth.currentUser != null &&
+                            !waitingApi.client.auth.currentUser!.isAnonymous)
+                          const Text('이 계정에는 매장 관리자 권한이 없습니다.'),
+                        const SizedBox(height: 14),
+                        const Text(
+                            '관리자 로그인은 이 기기의 고객 세션을 교체합니다. 고객 대기표는 별도 기기에서 사용해 주세요.',
+                            style: TextStyle(color: Colors.black54))
+                      ])
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        child: ListView(
+                            padding: const EdgeInsets.all(20),
+                            children: [
+                              DropdownButton<int>(
+                                  value: selected,
+                                  isExpanded: true,
+                                  items: shops
+                                      .map((x) => DropdownMenuItem<int>(
+                                          value: x['id'] as int,
+                                          child: Text(x['name'] as String)))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    setState(() => selected = v);
+                                    _load();
+                                  }),
+                              SwitchListTile(
+                                  title: const Text('현장 접수'),
+                                  value: s!['accepting'] == true,
+                                  onChanged: busy
+                                      ? null
+                                      : (v) => _settings(
+                                          v, s['remote_open'] == true)),
+                              SwitchListTile(
+                                  title: const Text('원격 접수'),
+                                  value: s['remote_open'] == true,
+                                  onChanged: busy
+                                      ? null
+                                      : (v) =>
+                                          _settings(s['accepting'] == true, v)),
+                              FilledButton.tonal(
+                                  onPressed: s['accepting'] == true
+                                      ? () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) => WaitingJoinPage(
+                                                  storeId: selected!,
+                                                  storeName:
+                                                      s['name'] as String,
+                                                  channel: 'onsite')))
+                                      : null,
+                                  child: const Text('현장 접수 화면 열기')),
+                              const SizedBox(height: 18),
+                              const Text('최근 24시간 대기 내역',
+                                  style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.bold)),
+                              if (error != null) Text(error!),
+                              if (tickets.isEmpty)
+                                const Padding(
+                                    padding: EdgeInsets.all(20),
+                                    child: Text('아직 대기 내역이 없습니다.')),
+                              ...tickets.map((t) {
+                                final state = t['status'] as String;
+                                return Card(
+                                    color: Colors.white,
+                                    child: Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                  '${t['number']}번 · ${t['people']}명 · ${t['channel'] == 'remote' ? '원격' : '현장'}',
+                                                  style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 17)),
+                                              Text(
+                                                  '${_status(state)} · 호출 ${t['calls']}회'),
+                                              Wrap(spacing: 4, children: [
+                                                if (state == 'waiting' ||
+                                                    state == 'called')
+                                                  TextButton(
+                                                      onPressed: busy
+                                                          ? null
+                                                          : () => _action(
+                                                              t, 'call'),
+                                                      child: Text(
+                                                          state == 'called'
+                                                              ? '재호출'
+                                                              : '호출')),
+                                                if (state == 'waiting' ||
+                                                    state == 'called')
+                                                  TextButton(
+                                                      onPressed: busy
+                                                          ? null
+                                                          : () => _action(
+                                                              t, 'seat'),
+                                                      child: const Text('입장')),
+                                                if (state == 'waiting' ||
+                                                    state == 'called')
+                                                  TextButton(
+                                                      onPressed: busy
+                                                          ? null
+                                                          : () => _action(
+                                                              t, 'cancel'),
+                                                      child: const Text('취소')),
+                                                if (state == 'seated' ||
+                                                    state == 'cancelled')
+                                                  TextButton(
+                                                      onPressed: busy
+                                                          ? null
+                                                          : () => _action(
+                                                              t, 'restore'),
+                                                      child:
+                                                          const Text('대기로 복귀'))
+                                              ])
+                                            ])));
+                              })
+                            ])));
+  }
+}

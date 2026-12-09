@@ -8,6 +8,7 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: ^2.3.2
+  supabase_flutter: ^2.18.4
 flutter:
   uses-material-design: true
 
