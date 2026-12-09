@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'role_tutorial.dart';
 
 const _accent = Color(0xfff05a47);
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL',
@@ -403,18 +404,27 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
     final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-                title: Text(
-                    action == 'cancel' ? '웨이팅을 취소할까요?' : '순서를 마지막으로 미룰까요?'),
+                title: Text(action == 'cancel'
+                    ? '웨이팅을 취소할까요?'
+                    : action == 'yield'
+                        ? '다음 팀에 한 칸 양보할까요?'
+                        : '순서를 마지막으로 미룰까요?'),
                 content: Text(action == 'cancel'
                     ? '취소하면 대기에서 빠집니다.'
-                    : '이 데모에서는 최대 3회 미룰 수 있습니다.'),
+                    : action == 'yield'
+                        ? '바로 뒤에 기다리는 팀과 순서를 맞바꿉니다. 내 대기 번호는 그대로예요.'
+                        : '내 순서를 대기 줄 맨 뒤로 옮깁니다. 최대 3회까지 이용할 수 있어요.'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),
                       child: const Text('돌아가기')),
                   TextButton(
                       onPressed: () => Navigator.pop(c, true),
-                      child: const Text('확인'))
+                      child: Text(action == 'yield'
+                          ? '한 팀 양보'
+                          : action == 'cancel'
+                              ? '취소하기'
+                              : '맨 뒤로 미루기'))
                 ]));
     if (ok != true || !mounted) return;
     setState(() => busy = true);
@@ -512,11 +522,33 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
                                             Text(
                                                 '${_status(state)} · ${t['people']}명 · ${t['channel'] == 'remote' ? '원격' : '현장'}'),
                                             if (state == 'waiting')
-                                              Text('앞에 ${t['ahead']}팀',
-                                                  style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: _accent)),
+                                              Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text('앞에 ${t['ahead']}팀',
+                                                        style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: _accent)),
+                                                    if ((t['ahead'] as num?)
+                                                            ?.toInt() !=
+                                                        0)
+                                                      Text(
+                                                          '약 ${t['eta_low_minutes'] ?? 0}–${t['eta_high_minutes'] ?? 0}분 · 팀당 평균 대기 기준의 참고치',
+                                                          style: const TextStyle(
+                                                              fontSize: 12,
+                                                              color: Colors
+                                                                  .black54)),
+                                                    if ((t['ahead'] as num?)
+                                                            ?.toInt() ==
+                                                        0)
+                                                      const Text('곧 내 차례예요',
+                                                          style: TextStyle(
+                                                              fontSize: 13,
+                                                              color: Colors
+                                                                  .black54)),
+                                                  ]),
                                             if (state == 'called')
                                               const Text('매장에서 입장을 호출했어요.',
                                                   style: TextStyle(
@@ -533,6 +565,19 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
                                                               t, 'postpone'),
                                                       child: Text(
                                                           '순서 미루기 (${t['postpone_count']}/3)')),
+                                                if (state == 'waiting' &&
+                                                    t['can_yield'] == true)
+                                                  TextButton.icon(
+                                                    onPressed: busy
+                                                        ? null
+                                                        : () =>
+                                                            _act(t, 'yield'),
+                                                    icon: const Icon(
+                                                        Icons.swap_vert,
+                                                        size: 18),
+                                                    label: const Text(
+                                                        '다음 팀에 한 칸 양보'),
+                                                  ),
                                                 TextButton(
                                                     onPressed: busy
                                                         ? null
@@ -558,6 +603,7 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
   List<Map<String, dynamic>> shops = [], tickets = [], visits = [];
   int? selected;
   Timer? timer;
+  bool _tutorialOpened = false;
   @override
   void initState() {
     super.initState();
@@ -604,6 +650,10 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
           error = null;
           loading = false;
         });
+      if (mounted && ss.isNotEmpty && !_tutorialOpened) {
+        _tutorialOpened = true;
+        await showFirstRunTutorial(context, FirstRunRole.restaurant);
+      }
     } catch (e) {
       if (mounted)
         setState(() {
@@ -680,7 +730,7 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
             orElse: () => shops.first)
         : null;
     return Scaffold(
-        appBar: AppBar(title: const Text('매장 웨이팅 관리'), actions: [
+        appBar: AppBar(title: const Text('식당 운영 센터'), actions: [
           if (isManager)
             IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
           if (isManager)

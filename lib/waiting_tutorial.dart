@@ -14,6 +14,7 @@ class _WaitingTutorialPageState extends State<WaitingTutorialPage> {
   int postpones = 0;
   bool called = false;
   bool hasBehind = true;
+  bool yielded = false;
 
   void reset() => setState(() {
         step = 0;
@@ -22,6 +23,7 @@ class _WaitingTutorialPageState extends State<WaitingTutorialPage> {
         postpones = 0;
         called = false;
         hasBehind = true;
+        yielded = false;
       });
   void advanceTime() => setState(() {
         if (ahead > 0) {
@@ -61,7 +63,7 @@ class _WaitingTutorialPageState extends State<WaitingTutorialPage> {
     final guidance = [
       '예시 식당을 눌러 대기 정보를 확인해 보세요.',
       '인원을 선택하고 아래 버튼으로 연습 대기를 접수해 보세요.',
-      '앞 팀 수가 줄어드는 모습을 확인해 보세요. 순서 미루기도 연습할 수 있어요.',
+      '앞 팀 수와 예상 시간을 살펴보고, 다음 팀에 한 칸 양보하거나 줄 맨 뒤로 미뤄 보세요.',
       '실제 이용 시에는 매장의 호출 안내에 따라 방문해 주세요.',
     ];
     return Scaffold(
@@ -210,8 +212,21 @@ class _WaitingTutorialPageState extends State<WaitingTutorialPage> {
                                   style: TextStyle(
                                       color: accent,
                                       fontWeight: FontWeight.bold)),
+                            if (!called && ahead > 0)
+                              Text('예상 ${ahead * 8}분 안팎 · 연습용 참고치',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: Colors.black54)),
                             if (!called)
                               Wrap(children: [
+                                if (hasBehind && !yielded)
+                                  TextButton(
+                                    onPressed: () => setState(() {
+                                      ahead++;
+                                      yielded = true;
+                                      hasBehind = false;
+                                    }),
+                                    child: const Text('다음 팀에 한 칸 양보'),
+                                  ),
                                 TextButton(
                                     onPressed: postpones < 3 && hasBehind
                                         ? () => setState(() {
@@ -220,7 +235,7 @@ class _WaitingTutorialPageState extends State<WaitingTutorialPage> {
                                               hasBehind = false;
                                             })
                                         : null,
-                                    child: Text('순서 미루기 ($postpones/3)')),
+                                    child: Text('맨 뒤로 미루기 ($postpones/3)')),
                                 TextButton(
                                     onPressed: confirmCancel,
                                     child: const Text('연습 취소')),

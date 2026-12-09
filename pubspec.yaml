@@ -11,8 +11,11 @@ dependencies:
   supabase_flutter: ^2.18.4
 flutter:
   uses-material-design: true
+  assets:
+    - assets/waitlist_hero.png
 
 dev_dependencies:
+  flutter_lints: 3.0.2
   flutter_test:
     sdk: flutter
   integration_test:
