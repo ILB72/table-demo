@@ -90,6 +90,88 @@ String _status(String? value) => switch (value) {
       _ => '확인 중'
     };
 
+class WaitingDetailButton extends StatefulWidget {
+  final int storeId;
+  final String storeName;
+  const WaitingDetailButton(
+      {super.key, required this.storeId, required this.storeName});
+  @override
+  State<WaitingDetailButton> createState() => _WaitingDetailButtonState();
+}
+
+class _WaitingDetailButtonState extends State<WaitingDetailButton> {
+  Map<String, dynamic>? summary;
+  bool failed = false;
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    timer = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (!waitingReady) {
+      if (mounted) setState(() => failed = true);
+      return;
+    }
+    try {
+      final result = await waitingApi.summary(widget.storeId);
+      if (mounted)
+        setState(() {
+          summary = result;
+          failed = false;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          summary = null;
+          failed = true;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final open = summary != null &&
+        summary!['accepting'] == true &&
+        summary!['remote_open'] == true;
+    final count = (summary?['waiting_count'] as num?)?.toInt() ?? 0;
+    final label = failed
+        ? '상태 다시 확인'
+        : summary == null
+            ? '대기 상태 확인 중'
+            : !open
+                ? '웨이팅 접수 안 함'
+                : count == 0
+                    ? '대기 접수 · 첫 순서'
+                    : '웨이팅 접수 · $count팀 대기';
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16)),
+      onPressed: failed
+          ? _load
+          : !open
+              ? null
+              : () async {
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => WaitingJoinPage(
+                              storeId: widget.storeId,
+                              storeName: widget.storeName)));
+                  await _load();
+                },
+      child: Text(label, textAlign: TextAlign.center),
+    );
+  }
+}
+
 class WaitingJoinPage extends StatefulWidget {
   final int storeId;
   final String storeName;
@@ -177,7 +259,9 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
               (summary == null
                   ? '접수 상태 확인 중…'
                   : open
-                      ? '현재 ${summary!['waiting_count']}팀 대기 중'
+                      ? (summary!['waiting_count'] == 0
+                          ? '매장 만석 · 첫 번째 대기 접수'
+                          : '현재 ${summary!['waiting_count']}팀 대기 중')
                       : '현재 접수가 중지되어 있어요')),
           if (error != null)
             TextButton(onPressed: _load, child: const Text('다시 확인')),
@@ -568,7 +652,9 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                       : (v) => _settings(
                                           v, s['remote_open'] == true)),
                               SwitchListTile(
-                                  title: const Text('원격 접수'),
+                                  title: const Text('만석 · 원격 웨이팅 접수'),
+                                  subtitle: const Text(
+                                      '매장이 만석일 때 켜 주세요. 빈 좌석이 생기면 꺼 주세요.'),
                                   value: s['remote_open'] == true,
                                   onChanged: busy
                                       ? null

@@ -44,7 +44,7 @@ alter table public.wait_managers enable row level security;
 alter table public.wait_tickets enable row level security;
 alter table public.wait_events enable row level security;
 revoke all on public.wait_stores,public.wait_managers,public.wait_tickets,public.wait_events from public,anon,authenticated;
-insert into public.wait_stores(id,name) values (1,'온담'),(2,'비아 세라'),(3,'스시 하루'),(4,'테이블 가든'),(5,'화로연'),(6,'모모 키친');
+insert into public.wait_stores(id,name,remote_open) values (1,'온담',false),(2,'비아 세라',true),(3,'스시 하루',false),(4,'테이블 가든',true),(5,'화로연',false),(6,'모모 키친',false);
 
 create function public.wait_store_summary(p_store integer) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare result jsonb;
