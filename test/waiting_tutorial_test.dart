@@ -5,44 +5,55 @@ import 'package:table_demo/main.dart' show Shell;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('tutorial is shown only on first visit and skip is remembered', (tester) async {
+  testWidgets('tutorial appears once and skip persists', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(const MaterialApp(home: Shell()));
     await tester.pumpAndSettle();
-    expect(find.text('직접 눌러보는 튜토리얼'), findsOneWidget);
-    await tester.tap(find.text('닫기')); await tester.pumpAndSettle();
-    expect(find.text('직접 눌러보는 튜토리얼'), findsNothing);
+    expect(find.text('가고 싶은 식당을 골라요'), findsOneWidget);
+    await tester.tap(find.text('건너뛰기')); await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox()); await tester.pumpAndSettle();
     await tester.pumpWidget(const MaterialApp(home: Shell())); await tester.pumpAndSettle();
-    expect(find.text('직접 눌러보는 튜토리얼'), findsNothing);
+    expect(find.text('가고 싶은 식당을 골라요'), findsNothing);
   });
-  testWidgets('customer registers; staff serves preceding teams and calls customer', (tester) async {
+  testWidgets('customer selects restaurant, registers and sees simulated call', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: WaitingTutorialPage()));
-    await tester.tap(find.text('원격 웨이팅 접수')); await tester.pumpAndSettle();
-    expect(find.text('내 대기번호 3번'), findsOneWidget);
+    await tester.tap(find.text('예시 식당 선택')); await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('인원 늘리기')); await tester.pumpAndSettle();
+    expect(find.text('3명'), findsOneWidget);
+    await tester.tap(find.text('연습 대기 접수')); await tester.pumpAndSettle();
     expect(find.text('내 앞 2팀'), findsOneWidget);
-    await tester.ensureVisible(find.text('매장 화면으로 이동'));
-    await tester.tap(find.text('매장 화면으로 이동')); await tester.pumpAndSettle();
-    for (var i=0;i<2;i++) {
-      await tester.tap(find.text('다음 순서 호출')); await tester.pumpAndSettle();
-      await tester.tap(find.text('입장 완료')); await tester.pumpAndSettle();
-    }
-    await tester.tap(find.text('다음 순서 호출')); await tester.pumpAndSettle();
-    expect(find.text('3번 · 2명 (나)'), findsOneWidget);
-    await tester.tap(find.text('입장 완료')); await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('내 대기표 확인'));
-    await tester.tap(find.text('내 대기표 확인')); await tester.pumpAndSettle();
-    expect(find.text('2명 · 입장 완료'), findsOneWidget);
-    expect(find.textContaining('모두 체험했어요'), findsOneWidget);
+    await tester.ensureVisible(find.text('시간 흐름 체험'));
+    await tester.tap(find.text('시간 흐름 체험')); await tester.pumpAndSettle();
+    expect(find.text('내 앞 1팀'), findsOneWidget);
+    await tester.tap(find.text('시간 흐름 체험')); await tester.pumpAndSettle();
+    expect(find.text('내 앞 0팀'), findsOneWidget);
+    await tester.tap(find.text('시간 흐름 체험')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tutorial_called')), findsOneWidget);
+    expect(find.text('3명 · 입장 호출'), findsOneWidget);
+    expect(find.textContaining('실제 푸시'), findsOneWidget);
   });
-  testWidgets('postpone moves only the simulated customer and reset clears state', (tester) async {
+  testWidgets('walkthrough fits a narrow phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const MaterialApp(home: WaitingTutorialPage()));
-    await tester.tap(find.text('원격 웨이팅 접수')); await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('예시 식당 선택'));
+    await tester.tap(find.text('예시 식당 선택')); await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('연습 대기 접수'));
+    await tester.tap(find.text('연습 대기 접수')); await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('시간 흐름 체험'));
+    await tester.tap(find.text('시간 흐름 체험')); await tester.pumpAndSettle();
+    expect(find.text('내 앞 1팀'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('postpone and cancel stay within practice', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: WaitingTutorialPage()));
+    await tester.tap(find.text('예시 식당 선택')); await tester.pumpAndSettle();
+    await tester.tap(find.text('연습 대기 접수')); await tester.pumpAndSettle();
     await tester.tap(find.text('순서 미루기 (0/3)')); await tester.pumpAndSettle();
     expect(find.text('내 앞 3팀'), findsOneWidget);
-    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, '순서 미루기 (1/3)')).onPressed, isNull);
-    await tester.tap(find.text('처음부터')); await tester.pumpAndSettle();
-    expect(find.text('원격 웨이팅 접수'), findsOneWidget);
-    expect(find.text('내 대기번호 3번'), findsNothing);
+    await tester.tap(find.text('연습 취소')); await tester.pumpAndSettle();
+    expect(find.text('연습 대기를 취소할까요?'), findsOneWidget);
+    await tester.tap(find.text('취소하기')); await tester.pumpAndSettle();
+    expect(find.text('가고 싶은 식당을 골라요'), findsOneWidget);
   });
 }
