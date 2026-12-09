@@ -290,7 +290,7 @@ class _ShellState extends State<Shell> {
                   ClipRRect(
                       borderRadius: BorderRadius.circular(14),
                       child: Image.asset('assets/waitlist_hero.png',
-                          width: 102, height: 136, fit: BoxFit.cover)),
+                          width: 116, height: 78, fit: BoxFit.cover)),
                 ]))),
         const SizedBox(height: 24),
         const Row(children: [
@@ -515,8 +515,8 @@ void confirmCancel(BuildContext context, Booking b) => showDialog<void>(
                   },
                   child: const Text('예약 취소'))
             ]));
-Widget picture(String url) => AspectRatio(
-    aspectRatio: 3 / 4,
+Widget picture(String url, {double aspectRatio = 16 / 9}) => AspectRatio(
+    aspectRatio: aspectRatio,
     child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
         child: Image.network(url,
@@ -528,43 +528,75 @@ Widget picture(String url) => AspectRatio(
                 child: const Icon(Icons.restaurant,
                     size: 42, color: Colors.white)))));
 Widget restaurantCard(BuildContext context, Restaurant r) => Padding(
-    padding: const EdgeInsets.only(bottom: 22),
+    padding: const EdgeInsets.only(bottom: 12),
     child: Center(
         child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 520),
             child: InkWell(
                 onTap: () => Navigator.push(
                     context, MaterialPageRoute(builder: (_) => Detail(r: r))),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Stack(children: [
-                        picture(r.image),
-                        Positioned(
-                            right: 8,
-                            top: 8,
-                            child: IconButton.filledTonal(
-                                onPressed: () => store.toggle(r.id),
-                                icon: Icon(
-                                    store.favorites.contains(r.id)
-                                        ? Icons.favorite
-                                        : Icons.favorite_border,
-                                    color: store.favorites.contains(r.id)
-                                        ? coral
-                                        : Colors.black)))
-                      ]),
-                      const SizedBox(height: 10),
-                      Text(r.name,
-                          style: const TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      Text(
-                          '★ ${r.rating}  ·  ${r.area}  ·  ${r.category}  ·  ${r.price}',
-                          style: const TextStyle(color: Colors.black54)),
-                      const SizedBox(height: 4),
-                      Text(r.description,
-                          style: const TextStyle(color: Colors.black54)),
-                    ])))));
+                borderRadius: BorderRadius.circular(16),
+                child: Card(
+                    margin: EdgeInsets.zero,
+                    clipBehavior: Clip.antiAlias,
+                    color: Colors.white,
+                    child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Row(children: [
+                          SizedBox(
+                              width: 124,
+                              child: picture(r.image, aspectRatio: 4 / 3)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                Row(children: [
+                                  Expanded(
+                                      child: Text(r.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 17,
+                                              fontWeight: FontWeight.bold))),
+                                  IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      constraints:
+                                          const BoxConstraints.tightFor(
+                                              width: 36, height: 36),
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () => store.toggle(r.id),
+                                      icon: Icon(
+                                          store.favorites.contains(r.id)
+                                              ? Icons.favorite
+                                              : Icons.favorite_border,
+                                          size: 20,
+                                          color: store.favorites.contains(r.id)
+                                              ? coral
+                                              : Colors.black54))
+                                ]),
+                                const SizedBox(height: 2),
+                                Text(
+                                    '★ ${r.rating}  ·  ${r.area}  ·  ${r.category}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.black54, fontSize: 12)),
+                                const SizedBox(height: 6),
+                                Text(r.description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.black87, fontSize: 13)),
+                                const SizedBox(height: 4),
+                                Text(r.price,
+                                    style: const TextStyle(
+                                        color: coral,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12))
+                              ]))
+                        ])))))));
 
 class Detail extends StatelessWidget {
   final Restaurant r;
@@ -582,37 +614,45 @@ class Detail extends StatelessWidget {
                         : Icons.favorite_border,
                     color: coral))
           ]),
-          body: ListView(padding: const EdgeInsets.all(20), children: [
-            Center(
-                child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: picture(r.image))),
-            const SizedBox(height: 18),
-            Text(r.name,
-                style:
-                    const TextStyle(fontSize: 27, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            Text(
-                '★ ${r.rating}  ·  ${r.area}  ·  ${r.category}  ·  ${r.price}'),
-            const Divider(height: 36),
-            const Text('식당 소개',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            Text(r.description),
-            const SizedBox(height: 24),
-            const Text('방문 안내',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            Text('${r.area} · 샘플 주소\n매일 11:30 - 21:30\n표시된 정보는 데모용입니다.',
-                style: const TextStyle(height: 1.8)),
-            const Divider(height: 36),
-            const Text('메뉴',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            const ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('시그니처 메뉴'),
-                trailing: Text('샘플 가격'))
-          ]),
+          body: LayoutBuilder(builder: (context, constraints) {
+            final width = MediaQuery.sizeOf(context).width;
+            final heroRatio = width < 600
+                ? 16 / 9
+                : width < 1100
+                    ? 2.6
+                    : 3.3;
+            return ListView(padding: const EdgeInsets.all(20), children: [
+              Center(
+                  child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1200),
+                      child: picture(r.image, aspectRatio: heroRatio))),
+              const SizedBox(height: 18),
+              Text(r.name,
+                  style: const TextStyle(
+                      fontSize: 27, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                  '★ ${r.rating}  ·  ${r.area}  ·  ${r.category}  ·  ${r.price}'),
+              const Divider(height: 36),
+              const Text('식당 소개',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Text(r.description),
+              const SizedBox(height: 24),
+              const Text('방문 안내',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Text('${r.area} · 샘플 주소\n매일 11:30 - 21:30\n표시된 정보는 데모용입니다.',
+                  style: const TextStyle(height: 1.8)),
+              const Divider(height: 36),
+              const Text('메뉴',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+              const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('시그니처 메뉴'),
+                  trailing: Text('샘플 가격'))
+            ]);
+          }),
           bottomNavigationBar: SafeArea(
               child: Padding(
                   padding: const EdgeInsets.all(16),
