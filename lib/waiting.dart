@@ -97,6 +97,14 @@ class WaitingApi {
         'p_accepting': accepting,
         'p_remote_open': remoteOpen
       });
+  Future<void> visitScheduleSettings(
+          int store, String openTime, String closeTime, int intervalMinutes) =>
+      client.rpc('visit_manager_schedule', params: {
+        'p_store': store,
+        'p_open_time': openTime,
+        'p_close_time': closeTime,
+        'p_slot_minutes': intervalMinutes
+      });
   List<Map<String, dynamic>> _list(dynamic v) =>
       (v as List).map((x) => Map<String, dynamic>.from(x as Map)).toList();
 }
@@ -121,6 +129,34 @@ String _visitSchedule(Map<String, dynamic> request) {
   final time = request['visit_time'] as String?;
   if (date == null || time == null) return '방문 희망 일정 미정';
   return '$date $time';
+}
+
+int _clockMinute(String value) {
+  final parts = value.split(':').map(int.parse).toList();
+  return parts[0] * 60 + parts[1];
+}
+
+String _clockLabel(int minute) =>
+    '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
+
+List<String> buildVisitSlots({
+  required String openTime,
+  required String closeTime,
+  required int intervalMinutes,
+  required DateTime visitDate,
+  DateTime? now,
+}) {
+  if (![15, 30, 60].contains(intervalMinutes)) return [];
+  final open = _clockMinute(openTime);
+  final close = _clockMinute(closeTime);
+  if (close <= open) return [];
+  final current = now ?? DateTime.now();
+  final isToday = DateUtils.isSameDay(current, visitDate);
+  final currentMinute = current.hour * 60 + current.minute;
+  return [
+    for (var minute = open; minute < close; minute += intervalMinutes)
+      if (!isToday || minute > currentMinute) _clockLabel(minute)
+  ];
 }
 
 class WaitingDetailButton extends StatefulWidget {
@@ -212,6 +248,43 @@ class _WaitingDetailButtonState extends State<WaitingDetailButton> {
   }
 }
 
+class StoreVisitHours extends StatefulWidget {
+  final int storeId;
+  const StoreVisitHours({super.key, required this.storeId});
+
+  @override
+  State<StoreVisitHours> createState() => _StoreVisitHoursState();
+}
+
+class _StoreVisitHoursState extends State<StoreVisitHours> {
+  late Future<Map<String, dynamic>> schedule;
+
+  @override
+  void initState() {
+    super.initState();
+    schedule = waitingApi.summary(widget.storeId);
+  }
+
+  @override
+  void didUpdateWidget(covariant StoreVisitHours oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.storeId != widget.storeId) {
+      schedule = waitingApi.summary(widget.storeId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+      future: schedule,
+      builder: (context, snapshot) => Text(
+          snapshot.hasData
+              ? '매일 ${snapshot.data!['visit_open_time']} - ${snapshot.data!['visit_close_time']}'
+              : snapshot.hasError
+                  ? '영업시간 정보를 불러오지 못했습니다.'
+                  : '영업시간 확인 중…',
+          style: const TextStyle(height: 1.8)));
+}
+
 class WaitingJoinPage extends StatefulWidget {
   final int storeId;
   final String storeName;
@@ -233,28 +306,6 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
   DateTime visitDate =
       DateUtils.dateOnly(DateTime.now().add(const Duration(days: 1)));
   String? visitTime;
-  static const _visitSlots = [
-    '11:30',
-    '12:00',
-    '12:30',
-    '13:00',
-    '13:30',
-    '14:00',
-    '14:30',
-    '15:00',
-    '15:30',
-    '16:00',
-    '16:30',
-    '17:00',
-    '17:30',
-    '18:00',
-    '18:30',
-    '19:00',
-    '19:30',
-    '20:00',
-    '20:30',
-    '21:00'
-  ];
   late final String requestId = _requestId();
 
   String get _visitDateValue =>
@@ -266,13 +317,14 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
   }
 
   List<String> get _availableVisitSlots {
-    final now = DateTime.now();
-    if (!DateUtils.isSameDay(now, visitDate)) return _visitSlots;
-    final currentMinutes = now.hour * 60 + now.minute;
-    return _visitSlots.where((slot) {
-      final parts = slot.split(':').map(int.parse).toList();
-      return parts[0] * 60 + parts[1] > currentMinutes;
-    }).toList();
+    final settings = summary;
+    if (settings == null) return [];
+    return buildVisitSlots(
+      openTime: settings['visit_open_time'] as String,
+      closeTime: settings['visit_close_time'] as String,
+      intervalMinutes: (settings['visit_slot_minutes'] as num).toInt(),
+      visitDate: visitDate,
+    );
   }
 
   Future<void> _chooseVisitDate() async {
@@ -366,6 +418,7 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
         (visit
             ? summary!['remote_open'] == false && summary!['waiting_count'] == 0
             : (!remote || summary!['remote_open'] == true));
+    final visitSlots = _availableVisitSlots;
     return Scaffold(
         appBar: AppBar(
             title: Text(visit
@@ -408,10 +461,21 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
             const Text('방문 희망 시간',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
+            if (summary != null)
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                      '매장 설정 · ${summary!['visit_open_time']}–${summary!['visit_close_time']} · ${summary!['visit_slot_minutes']}분 간격',
+                      style: const TextStyle(color: Colors.black54))),
+            if (summary == null)
+              const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('매장에서 설정한 신청 시간을 불러오는 중…',
+                      style: TextStyle(color: Colors.black54))),
             Wrap(
                 spacing: 8,
                 runSpacing: 4,
-                children: _availableVisitSlots
+                children: visitSlots
                     .map((slot) => ChoiceChip(
                         label: Text(slot),
                         selected: visitTime == slot,
@@ -419,10 +483,10 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
                             ? null
                             : (_) => setState(() => visitTime = slot)))
                     .toList()),
-            if (_availableVisitSlots.isEmpty)
+            if (visitSlots.isEmpty && summary != null)
               const Padding(
                   padding: EdgeInsets.only(top: 8),
-                  child: Text('오늘 선택할 수 있는 시간이 모두 지났어요. 다른 날짜를 선택해 주세요.',
+                  child: Text('이 날짜에는 신청할 수 있는 시간이 없습니다. 다른 날짜를 선택해 주세요.',
                       style: TextStyle(color: Colors.black54))),
             const SizedBox(height: 20),
             const Text('선택한 일정은 매장에 전달되며, 매장이 수락해야 방문이 확정됩니다.',
@@ -460,7 +524,11 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
                     style: FilledButton.styleFrom(
                         backgroundColor: _accent,
                         padding: const EdgeInsets.all(16)),
-                    onPressed: open && !busy && (!visit || visitTime != null)
+                    onPressed: open &&
+                            !busy &&
+                            (!visit ||
+                                (visitTime != null &&
+                                    visitSlots.contains(visitTime)))
                         ? _join
                         : null,
                     child: Text(busy
@@ -711,6 +779,150 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
                           ])));
 }
 
+class VisitScheduleEditor extends StatefulWidget {
+  final Map<String, dynamic> shop;
+  final bool saving;
+  final Future<void> Function(String openTime, String closeTime, int interval)
+      onSave;
+
+  const VisitScheduleEditor({
+    super.key,
+    required this.shop,
+    required this.saving,
+    required this.onSave,
+  });
+
+  @override
+  State<VisitScheduleEditor> createState() => _VisitScheduleEditorState();
+}
+
+class _VisitScheduleEditorState extends State<VisitScheduleEditor> {
+  late TimeOfDay openTime;
+  late TimeOfDay closeTime;
+  late int interval;
+
+  TimeOfDay _parseTime(String value) {
+    final parts = value.split(':').map(int.parse).toList();
+    return TimeOfDay(hour: parts[0], minute: parts[1]);
+  }
+
+  int _minutes(TimeOfDay value) => value.hour * 60 + value.minute;
+
+  String _value(TimeOfDay value) =>
+      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+
+  void _readShopSchedule() {
+    openTime = _parseTime(widget.shop['visit_open_time'] as String);
+    closeTime = _parseTime(widget.shop['visit_close_time'] as String);
+    interval = (widget.shop['visit_slot_minutes'] as num).toInt();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _readShopSchedule();
+  }
+
+  @override
+  void didUpdateWidget(covariant VisitScheduleEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.shop['id'] != widget.shop['id'] ||
+        oldWidget.shop['visit_open_time'] != widget.shop['visit_open_time'] ||
+        oldWidget.shop['visit_close_time'] != widget.shop['visit_close_time'] ||
+        oldWidget.shop['visit_slot_minutes'] !=
+            widget.shop['visit_slot_minutes']) {
+      _readShopSchedule();
+    }
+  }
+
+  Future<void> _chooseTime({required bool opening}) async {
+    final value = await showTimePicker(
+      context: context,
+      initialTime: opening ? openTime : closeTime,
+      helpText: opening ? '방문 신청 시작 시간' : '방문 신청 마감 시간',
+      cancelText: '닫기',
+      confirmText: '선택',
+    );
+    if (value == null || !mounted) return;
+    setState(() {
+      if (opening) {
+        openTime = value;
+      } else {
+        closeTime = value;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final valid = _minutes(closeTime) - _minutes(openTime) >= interval;
+    return Card(
+        color: Colors.white,
+        child: Padding(
+            padding: const EdgeInsets.all(16),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('방문 신청 시간 설정',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text('매일 신청받을 시간과 시간 간격을 정해 주세요.',
+                  style: TextStyle(color: Colors.black54)),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Expanded(child: Text('신청 시작')),
+                OutlinedButton.icon(
+                    onPressed:
+                        widget.saving ? null : () => _chooseTime(opening: true),
+                    icon: const Icon(Icons.schedule, size: 18),
+                    label: Text(_clockLabel(_minutes(openTime))))
+              ]),
+              Row(children: [
+                const Expanded(child: Text('신청 마감')),
+                OutlinedButton.icon(
+                    onPressed: widget.saving
+                        ? null
+                        : () => _chooseTime(opening: false),
+                    icon: const Icon(Icons.schedule, size: 18),
+                    label: Text(_clockLabel(_minutes(closeTime))))
+              ]),
+              Row(children: [
+                const Expanded(child: Text('신청 간격')),
+                DropdownButton<int>(
+                    value: interval,
+                    items: const [15, 30, 60]
+                        .map((minutes) => DropdownMenuItem(
+                            value: minutes, child: Text('$minutes분')))
+                        .toList(),
+                    onChanged: widget.saving
+                        ? null
+                        : (value) {
+                            if (value != null) {
+                              setState(() => interval = value);
+                            }
+                          })
+              ]),
+              if (!valid)
+                const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text('시작과 마감 사이가 선택 간격보다 길어야 합니다.',
+                        style: TextStyle(color: Colors.red))),
+              Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonalIcon(
+                      onPressed: widget.saving || !valid
+                          ? null
+                          : () => widget.onSave(
+                              _value(openTime), _value(closeTime), interval),
+                      icon: widget.saving
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.save_outlined, size: 18),
+                      label: const Text('시간 저장')))
+            ])));
+  }
+}
+
 class WaitingManagerPage extends StatefulWidget {
   const WaitingManagerPage({super.key});
   @override
@@ -843,6 +1055,26 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
     }
   }
 
+  Future<void> _scheduleSettings(
+      String openTime, String closeTime, int intervalMinutes) async {
+    if (busy || selected == null) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.visitScheduleSettings(
+          selected!, openTime, closeTime, intervalMinutes);
+      await _load();
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('방문 신청 시간이 저장됐어요.')));
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isManager = shops.isNotEmpty;
@@ -925,6 +1157,11 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                       ? null
                                       : (v) =>
                                           _settings(s['accepting'] == true, v)),
+                              VisitScheduleEditor(
+                                  key: ValueKey(s['id']),
+                                  shop: s,
+                                  saving: busy,
+                                  onSave: _scheduleSettings),
                               FilledButton.tonal(
                                   onPressed: s['accepting'] == true
                                       ? () => Navigator.push(
