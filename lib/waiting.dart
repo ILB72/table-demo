@@ -25,6 +25,8 @@ String _requestId() {
   return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
 }
 
+String newRequestId() => _requestId();
+
 class WaitingApi {
   SupabaseClient get client => Supabase.instance.client;
   Future<void>? _signing;
@@ -52,10 +54,10 @@ class WaitingApi {
     });
   }
 
-  Future<void> visit(int store, int people, String request, String visitDate,
-      String visitTime) async {
+  Future<void> reservationRequest(int store, int people, String request,
+      String visitDate, String visitTime) async {
     await identity();
-    await client.rpc('visit_request', params: {
+    await client.rpc('reservation_request', params: {
       'p_store': store,
       'p_people': people,
       'p_request': request,
@@ -64,17 +66,19 @@ class WaitingApi {
     });
   }
 
-  Future<List<Map<String, dynamic>>> visits() async {
+  Future<List<Map<String, dynamic>>> reservations() async {
     await identity();
-    return _list(await client.rpc('visit_mine'));
+    return _list(await client.rpc('reservation_mine'));
   }
 
-  Future<void> cancelVisit(String id) async =>
-      client.rpc('visit_cancel', params: {'p_id': id});
-  Future<List<Map<String, dynamic>>> visitRequests(int store) async =>
-      _list(await client.rpc('visit_manager_list', params: {'p_store': store}));
-  Future<void> visitAction(int store, String id, String action) async =>
-      client.rpc('visit_manager_action',
+  Future<void> cancelReservation(String id) async =>
+      client.rpc('reservation_cancel', params: {'p_id': id});
+
+  Future<List<Map<String, dynamic>>> reservationRequests(int store) async =>
+      _list(await client
+          .rpc('reservation_manager_list', params: {'p_store': store}));
+  Future<void> reservationAction(int store, String id, String action) async =>
+      client.rpc('reservation_manager_action',
           params: {'p_store': store, 'p_id': id, 'p_action': action});
 
   Future<List<Map<String, dynamic>>> mine() async {
@@ -97,7 +101,7 @@ class WaitingApi {
         'p_accepting': accepting,
         'p_remote_open': remoteOpen
       });
-  Future<void> visitScheduleSettings(
+  Future<void> reservationScheduleSettings(
           int store, String openTime, String closeTime, int intervalMinutes) =>
       client.rpc('visit_manager_schedule', params: {
         'p_store': store,
@@ -212,26 +216,20 @@ class _WaitingDetailButtonState extends State<WaitingDetailButton> {
         summary!['accepting'] == true &&
         summary!['remote_open'] == true;
     final count = (summary?['waiting_count'] as num?)?.toInt() ?? 0;
-    final visitOpen = summary != null &&
-        summary!['accepting'] == true &&
-        summary!['remote_open'] == false &&
-        count == 0;
     final label = failed
         ? '상태 다시 확인'
         : summary == null
             ? '대기 상태 확인 중'
-            : visitOpen
-                ? '방문 신청'
-                : !open
-                    ? '접수 마감'
-                    : count == 0
-                        ? '대기 접수 · 첫 순서'
-                        : '웨이팅 접수 · $count팀 대기';
+            : !open
+                ? '접수 마감'
+                : count == 0
+                    ? '대기 접수 · 첫 순서'
+                    : '웨이팅 접수 · $count팀 대기';
     return OutlinedButton(
       style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16)),
       onPressed: failed
           ? _load
-          : !open && !visitOpen
+          : !open
               ? null
               : () async {
                   await Navigator.push(
@@ -240,7 +238,7 @@ class _WaitingDetailButtonState extends State<WaitingDetailButton> {
                           builder: (_) => WaitingJoinPage(
                               storeId: widget.storeId,
                               storeName: widget.storeName,
-                              channel: visitOpen ? 'visit' : 'remote')));
+                              channel: 'remote')));
                   await _load();
                 },
       child: Text(label, textAlign: TextAlign.center),
@@ -303,47 +301,7 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
   bool busy = false;
   Map<String, dynamic>? summary;
   String? error;
-  DateTime visitDate =
-      DateUtils.dateOnly(DateTime.now().add(const Duration(days: 1)));
-  String? visitTime;
   late final String requestId = _requestId();
-
-  String get _visitDateValue =>
-      '${visitDate.year.toString().padLeft(4, '0')}-${visitDate.month.toString().padLeft(2, '0')}-${visitDate.day.toString().padLeft(2, '0')}';
-
-  String get _visitDateLabel {
-    const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
-    return '${visitDate.year}년 ${visitDate.month}월 ${visitDate.day}일 (${weekdays[visitDate.weekday - 1]})';
-  }
-
-  List<String> get _availableVisitSlots {
-    final settings = summary;
-    if (settings == null) return [];
-    return buildVisitSlots(
-      openTime: settings['visit_open_time'] as String,
-      closeTime: settings['visit_close_time'] as String,
-      intervalMinutes: (settings['visit_slot_minutes'] as num).toInt(),
-      visitDate: visitDate,
-    );
-  }
-
-  Future<void> _chooseVisitDate() async {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: visitDate,
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 90)),
-      helpText: '방문 희망 날짜 선택',
-      cancelText: '닫기',
-      confirmText: '선택',
-    );
-    if (selected == null || !mounted) return;
-    setState(() {
-      visitDate = DateUtils.dateOnly(selected);
-      if (!_availableVisitSlots.contains(visitTime)) visitTime = null;
-    });
-  }
 
   @override
   void initState() {
@@ -369,29 +327,16 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
   }
 
   Future<void> _join() async {
-    if (widget.channel == 'visit' && visitTime == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('방문 희망 시간을 선택해 주세요.')));
-      return;
-    }
     setState(() => busy = true);
     try {
-      if (widget.channel == 'visit') {
-        await waitingApi.visit(
-            widget.storeId, people, requestId, _visitDateValue, visitTime!);
-      } else {
-        await waitingApi.join(
-            widget.storeId, people, widget.channel, requestId);
-      }
+      await waitingApi.join(widget.storeId, people, widget.channel, requestId);
       if (!mounted) return;
       await showDialog<void>(
           context: context,
           builder: (c) => AlertDialog(
-                  title: Text(
-                      widget.channel == 'visit' ? '방문 신청을 보냈어요' : '웨이팅이 접수됐어요'),
-                  content: Text(widget.channel == 'visit'
-                      ? '희망 일정: $_visitDateValue $visitTime\n매장의 수락 전에는 방문이 확정되지 않습니다. 현재 시범 매장에는 관리자가 연결되지 않아 수락되지 않습니다.'
-                      : '내 웨이팅에서 순서를 확인할 수 있어요. 이 데모는 실제 식당에 전달되지 않습니다.'),
+                  title: const Text('웨이팅이 접수됐어요'),
+                  content: const Text(
+                      '내 웨이팅에서 순서를 확인할 수 있어요. 이 데모는 실제 식당에 전달되지 않습니다.'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(c),
@@ -412,20 +357,11 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
   @override
   Widget build(BuildContext context) {
     final remote = widget.channel == 'remote';
-    final visit = widget.channel == 'visit';
     final open = summary != null &&
         summary!['accepting'] == true &&
-        (visit
-            ? summary!['remote_open'] == false && summary!['waiting_count'] == 0
-            : (!remote || summary!['remote_open'] == true));
-    final visitSlots = _availableVisitSlots;
+        (!remote || summary!['remote_open'] == true);
     return Scaffold(
-        appBar: AppBar(
-            title: Text(visit
-                ? '방문 신청'
-                : remote
-                    ? '원격 웨이팅'
-                    : '현장 웨이팅')),
+        appBar: AppBar(title: Text(remote ? '원격 웨이팅' : '현장 웨이팅')),
         body: ListView(padding: const EdgeInsets.all(20), children: [
           Text(widget.storeName,
               style:
@@ -435,65 +371,14 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
               (summary == null
                   ? '접수 상태 확인 중…'
                   : open
-                      ? (visit
-                          ? '대기 팀 없음 · 매장 수락 후 방문이 확정됩니다'
-                          : summary!['waiting_count'] == 0
-                              ? '대기 접수 중 · 첫 번째 대기'
-                              : '현재 ${summary!['waiting_count']}팀 대기 중')
+                      ? summary!['waiting_count'] == 0
+                          ? '대기 접수 중 · 첫 번째 대기'
+                          : '현재 ${summary!['waiting_count']}팀 대기 중'
                       : '현재 접수가 중지되어 있어요')),
           if (error != null)
             TextButton(onPressed: _load, child: const Text('다시 확인')),
           const Divider(height: 42),
-          if (visit) ...[
-            const Text('방문 희망 날짜',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Card(
-                color: Colors.white,
-                child: ListTile(
-                  onTap: busy ? null : _chooseVisitDate,
-                  leading: const Icon(Icons.calendar_month, color: _accent),
-                  title: Text(_visitDateLabel),
-                  subtitle: const Text('오늘부터 90일 이내 선택 가능'),
-                  trailing: const Icon(Icons.chevron_right),
-                )),
-            const SizedBox(height: 16),
-            const Text('방문 희망 시간',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            if (summary != null)
-              Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                      '매장 설정 · ${summary!['visit_open_time']}–${summary!['visit_close_time']} · ${summary!['visit_slot_minutes']}분 간격',
-                      style: const TextStyle(color: Colors.black54))),
-            if (summary == null)
-              const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('매장에서 설정한 신청 시간을 불러오는 중…',
-                      style: TextStyle(color: Colors.black54))),
-            Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: visitSlots
-                    .map((slot) => ChoiceChip(
-                        label: Text(slot),
-                        selected: visitTime == slot,
-                        onSelected: busy
-                            ? null
-                            : (_) => setState(() => visitTime = slot)))
-                    .toList()),
-            if (visitSlots.isEmpty && summary != null)
-              const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('이 날짜에는 신청할 수 있는 시간이 없습니다. 다른 날짜를 선택해 주세요.',
-                      style: TextStyle(color: Colors.black54))),
-            const SizedBox(height: 20),
-            const Text('선택한 일정은 매장에 전달되며, 매장이 수락해야 방문이 확정됩니다.',
-                style: TextStyle(color: Colors.black54, height: 1.5)),
-            const Divider(height: 36),
-          ],
-          const Text('방문 인원',
+          const Text('인원',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           Row(children: [
             IconButton(
@@ -507,9 +392,6 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
                 icon: const Icon(Icons.add_circle_outline))
           ]),
           const SizedBox(height: 24),
-          if (visit)
-            const Text('시범 매장에 관리자가 아직 연결되지 않아 신청은 수락되지 않습니다.',
-                style: TextStyle(color: Colors.black54)),
           const Text('시범 대기열입니다. 실제 식당과 연결되지 않으며 별도의 호출 알림은 발송되지 않습니다.',
               style: TextStyle(color: Colors.black54, height: 1.5)),
           const SizedBox(height: 12),
@@ -524,18 +406,8 @@ class _WaitingJoinPageState extends State<WaitingJoinPage> {
                     style: FilledButton.styleFrom(
                         backgroundColor: _accent,
                         padding: const EdgeInsets.all(16)),
-                    onPressed: open &&
-                            !busy &&
-                            (!visit ||
-                                (visitTime != null &&
-                                    visitSlots.contains(visitTime)))
-                        ? _join
-                        : null,
-                    child: Text(busy
-                        ? '접수 중…'
-                        : visit
-                            ? '방문 신청하기'
-                            : '웨이팅 등록하기')))));
+                    onPressed: open && !busy ? _join : null,
+                    child: Text(busy ? '접수 중…' : '웨이팅 등록하기')))));
   }
 }
 
@@ -549,7 +421,7 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
   Timer? timer;
   bool loading = true, busy = false, refreshing = false;
   String? error;
-  List<Map<String, dynamic>> tickets = [], visits = [];
+  List<Map<String, dynamic>> tickets = [];
   @override
   void initState() {
     super.initState();
@@ -569,11 +441,9 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
     try {
       if (!waitingReady) throw StateError('offline');
       final data = await waitingApi.mine();
-      final v = await waitingApi.visits();
       if (mounted)
         setState(() {
           tickets = data;
-          visits = v;
           error = null;
           loading = false;
         });
@@ -642,7 +512,7 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
                   Text(error!),
                   TextButton(onPressed: _load, child: const Text('다시 시도'))
                 ]))
-              : tickets.isEmpty && visits.isEmpty
+              : tickets.isEmpty
                   ? const Center(child: Text('아직 웨이팅 내역이 없습니다'))
                   : RefreshIndicator(
                       onRefresh: _load,
@@ -652,44 +522,6 @@ class _WaitingTicketsPageState extends State<WaitingTicketsPage> {
                             const Text('8초마다 상태를 확인합니다. 앱을 닫으면 호출 알림은 오지 않습니다.',
                                 style: TextStyle(color: Colors.black54)),
                             const SizedBox(height: 12),
-                            ...visits.map((v) => Card(
-                                    child: ListTile(
-                                  title: Text('${v['store_name']} · 방문 신청'),
-                                  subtitle: Text(
-                                      '${_visitSchedule(v)} · ${v['people']}명\n${switch (v['status']) {
-                                    'pending' => '매장 수락 대기',
-                                    'accepted' => '매장 수락 · 방문 확정',
-                                    'declined' => '매장 거절',
-                                    _ => '취소됨'
-                                  }}'),
-                                  trailing: v['status'] != 'pending'
-                                      ? null
-                                      : TextButton(
-                                          onPressed: busy
-                                              ? null
-                                              : () async {
-                                                  setState(() => busy = true);
-                                                  try {
-                                                    await waitingApi
-                                                        .cancelVisit(
-                                                            v['id'] as String);
-                                                    await _load();
-                                                  } catch (e) {
-                                                    if (mounted)
-                                                      ScaffoldMessenger.of(
-                                                              context)
-                                                          .showSnackBar(SnackBar(
-                                                              content: Text(
-                                                                  waitingError(
-                                                                      e))));
-                                                  } finally {
-                                                    if (mounted)
-                                                      setState(
-                                                          () => busy = false);
-                                                  }
-                                                },
-                                          child: const Text('취소')),
-                                ))),
                             ...tickets.map((t) {
                               final state = t['status'] as String;
                               final active =
@@ -839,7 +671,7 @@ class _VisitScheduleEditorState extends State<VisitScheduleEditor> {
     final value = await showTimePicker(
       context: context,
       initialTime: opening ? openTime : closeTime,
-      helpText: opening ? '방문 신청 시작 시간' : '방문 신청 마감 시간',
+      helpText: opening ? '예약 신청 시작 시간' : '예약 신청 마감 시간',
       cancelText: '닫기',
       confirmText: '선택',
     );
@@ -862,7 +694,7 @@ class _VisitScheduleEditorState extends State<VisitScheduleEditor> {
             padding: const EdgeInsets.all(16),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('방문 신청 시간 설정',
+              const Text('예약 가능 시간 설정',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               const Text('매일 신청받을 시간과 시간 간격을 정해 주세요.',
@@ -973,7 +805,7 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
           id == null ? <Map<String, dynamic>>[] : await waitingApi.list(id);
       final vs = id == null
           ? <Map<String, dynamic>>[]
-          : await waitingApi.visitRequests(id);
+          : await waitingApi.reservationRequests(id);
       if (mounted)
         setState(() {
           visits = vs;
@@ -1060,12 +892,12 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
     if (busy || selected == null) return;
     setState(() => busy = true);
     try {
-      await waitingApi.visitScheduleSettings(
+      await waitingApi.reservationScheduleSettings(
           selected!, openTime, closeTime, intervalMinutes);
       await _load();
       if (mounted)
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('방문 신청 시간이 저장됐어요.')));
+            .showSnackBar(const SnackBar(content: Text('예약 가능 시간이 저장됐어요.')));
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context)
@@ -1175,7 +1007,7 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                       : null,
                                   child: const Text('현장 접수 화면 열기')),
                               const SizedBox(height: 18),
-                              const Text('방문 신청',
+                              const Text('예약 요청',
                                   style: TextStyle(
                                       fontSize: 19,
                                       fontWeight: FontWeight.bold)),
@@ -1183,9 +1015,9 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                 const Text('수락을 기다리는 신청이 없습니다.'),
                               ...visits.map((v) => ListTile(
                                     title: Text(
-                                        '${_visitSchedule(v)} · ${v['people']}명 방문 신청'),
-                                    subtitle: const Text(
-                                        '요청 일정입니다. 수락 전에는 방문이 확정되지 않습니다.'),
+                                        '${_visitSchedule(v)} · ${v['people']}명 예약 요청'),
+                                    subtitle: Text(
+                                        '${(v['customer_name'] as String?)?.trim().isNotEmpty == true ? v['customer_name'] : '이름 미입력'} · ${(v['customer_phone'] as String?)?.trim().isNotEmpty == true ? v['customer_phone'] : '연락처 미입력'}\n매장 수락 전에는 예약이 확정되지 않습니다.'),
                                     trailing: Wrap(
                                         children: ['accept', 'decline']
                                             .map((action) => TextButton(
@@ -1196,7 +1028,7 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                                             () => busy = true);
                                                         try {
                                                           await waitingApi
-                                                              .visitAction(
+                                                              .reservationAction(
                                                                   selected!,
                                                                   v['id']
                                                                       as String,

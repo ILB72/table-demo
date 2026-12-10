@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'waiting.dart';
+import 'account.dart';
 import 'role_tutorial.dart';
 import 'admin_dashboard.dart';
 import 'catalog.dart';
@@ -17,52 +17,19 @@ Future<void> main() async {
   runApp(const TableApp());
 }
 
-class Booking {
-  final int id, restaurantId, people;
-  final String date, time;
-  bool cancelled;
-  Booking(this.id, this.restaurantId, this.people, this.date, this.time,
-      {this.cancelled = false});
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'restaurantId': restaurantId,
-        'people': people,
-        'date': date,
-        'time': time,
-        'cancelled': cancelled
-      };
-  factory Booking.fromJson(Map<String, dynamic> j) => Booking(
-      j['id'] as int,
-      j['restaurantId'] as int,
-      j['people'] as int,
-      j['date'] as String,
-      j['time'] as String,
-      cancelled: j['cancelled'] as bool? ?? false);
-}
-
 class Store extends ChangeNotifier {
   Set<int> favorites = {};
-  List<Booking> bookings = [];
   SharedPreferences? prefs;
   Future<void> load() async {
     prefs = await SharedPreferences.getInstance();
     favorites =
         (prefs!.getStringList('favorites') ?? []).map(int.parse).toSet();
-    try {
-      bookings = (jsonDecode(prefs!.getString('bookings') ?? '[]') as List)
-          .map((e) => Booking.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    } catch (_) {
-      bookings = [];
-    }
     notifyListeners();
   }
 
   Future<void> save() async {
     await prefs?.setStringList(
         'favorites', favorites.map((e) => '$e').toList());
-    await prefs?.setString(
-        'bookings', jsonEncode(bookings.map((e) => e.toJson()).toList()));
     notifyListeners();
   }
 
@@ -70,58 +37,9 @@ class Store extends ChangeNotifier {
     favorites.contains(id) ? favorites.remove(id) : favorites.add(id);
     save();
   }
-
-  void book(Restaurant r, int people, String date, String time) {
-    bookings.insert(
-        0,
-        Booking(
-            DateTime.now().microsecondsSinceEpoch, r.id, people, date, time));
-    save();
-  }
-
-  void cancel(Booking b) {
-    b.cancelled = true;
-    save();
-  }
 }
 
 final store = Store();
-void reviewBooking(
-    BuildContext context, Restaurant r, int people, String date, String time) {
-  showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-              title: const Text('예약 내용을 확인해 주세요'),
-              content: Text(
-                  '${r.name}\n$date $time · $people명\n\n취소 수수료: 없음 (데모)\n이 예약은 실제 식당에 전달되지 않습니다.'),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('수정')),
-                FilledButton(
-                    onPressed: () {
-                      store.book(r, people, date, time);
-                      Navigator.pop(dialogContext);
-                      showDialog<void>(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (doneContext) => AlertDialog(
-                                  title: const Text('예약이 완료됐어요'),
-                                  content: Text(
-                                      '${r.name}\n$date $time · $people명\n\n데모 예약으로 실제 식당에 전달되지 않습니다.'),
-                                  actions: [
-                                    TextButton(
-                                        onPressed: () {
-                                          Navigator.pop(doneContext);
-                                          Navigator.pop(context);
-                                          Navigator.pop(context);
-                                        },
-                                        child: const Text('확인'))
-                                  ]));
-                    },
-                    child: const Text('예약 확정'))
-              ]));
-}
 
 class TableApp extends StatefulWidget {
   const TableApp({super.key});
@@ -368,55 +286,11 @@ class _ShellState extends State<Shell> {
                     items.map((r) => restaurantCard(context, r)).toList()));
   }
 
-  Widget bookings() => page(
-      '내 예약',
-      store.bookings.isEmpty
-          ? const Center(child: Text('아직 예약 내역이 없습니다'))
-          : ListView(
-              padding: const EdgeInsets.all(20),
-              children: store.bookings.map((b) {
-                final r = restaurants.firstWhere((r) => r.id == b.restaurantId);
-                return Card(
-                    color: Colors.white,
-                    child: ListTile(
-                        contentPadding: const EdgeInsets.all(16),
-                        title: Text(r.name,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(
-                            '${b.date}  ${b.time} · ${b.people}명\n${b.cancelled ? '취소됨' : '예약 완료 (데모)'}'),
-                        isThreeLine: true,
-                        trailing: b.cancelled
-                            ? null
-                            : TextButton(
-                                onPressed: () => confirmCancel(context, b),
-                                child: const Text('취소'))));
-              }).toList()));
+  Widget bookings() => page('내 예약', const MyReservationsPage());
   Widget profile() => page(
       '마이',
       ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 28), children: [
-        Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-                color: const Color(0xfff7f5f4),
-                borderRadius: BorderRadius.circular(18)),
-            child: const Row(children: [
-              CircleAvatar(
-                  backgroundColor: Color(0xffffe7e1),
-                  child: Icon(Icons.person_outline, color: coral)),
-              SizedBox(width: 14),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text('게스트님, 반가워요',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold)),
-                    SizedBox(height: 3),
-                    Text('예약과 웨이팅을 한곳에서 관리해요',
-                        style: TextStyle(color: Colors.black54, fontSize: 12))
-                  ]))
-            ])),
+        const AccountSummary(),
         const SizedBox(height: 22),
         const Text('이용 공간 선택',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
@@ -444,7 +318,7 @@ class _ShellState extends State<Shell> {
                         color: Color(0xff5166a8))),
                 title: const Text('식당 운영자',
                     style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('매장 대기 접수, 방문 요청과 호출을 관리합니다.'),
+                subtitle: const Text('현장 웨이팅과 예약 요청을 관리합니다.'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                     context,
@@ -500,21 +374,6 @@ class _ShellState extends State<Shell> {
       ]);
 }
 
-void confirmCancel(BuildContext context, Booking b) => showDialog<void>(
-    context: context,
-    builder: (c) => AlertDialog(
-            title: const Text('예약을 취소할까요?'),
-            content: const Text('데모 예약이 취소됩니다.\n취소 수수료: 없음'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(c), child: const Text('돌아가기')),
-              TextButton(
-                  onPressed: () {
-                    store.cancel(b);
-                    Navigator.pop(c);
-                  },
-                  child: const Text('예약 취소'))
-            ]));
 Widget picture(String url, {double aspectRatio = 16 / 9}) => AspectRatio(
     aspectRatio: aspectRatio,
     child: ClipRRect(
@@ -643,7 +502,7 @@ class Detail extends StatelessWidget {
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
               const SizedBox(height: 10),
               Text('${r.area} · 샘플 주소', style: const TextStyle(height: 1.8)),
-              const Text('방문 신청 가능 시간',
+              const Text('예약 가능 시간',
                   style: TextStyle(height: 1.8, fontWeight: FontWeight.w600)),
               StoreVisitHours(storeId: r.id),
               const Text('표시된 정보는 데모용입니다.', style: TextStyle(height: 1.8)),
@@ -677,70 +536,351 @@ class Detail extends StatelessWidget {
                   ])))));
 }
 
+class MyReservationsPage extends StatefulWidget {
+  const MyReservationsPage({super.key});
+  @override
+  State<MyReservationsPage> createState() => _MyReservationsPageState();
+}
+
+class _MyReservationsPageState extends State<MyReservationsPage> {
+  List<Map<String, dynamic>> items = [];
+  bool loading = true;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final user = waitingReady ? waitingApi.client.auth.currentUser : null;
+    if (user == null || user.isAnonymous) {
+      if (mounted)
+        setState(() {
+          items = [];
+          loading = false;
+        });
+      return;
+    }
+    try {
+      final result = await waitingApi.reservations();
+      if (mounted)
+        setState(() {
+          items = result;
+          error = null;
+          loading = false;
+        });
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = waitingError(e);
+          loading = false;
+        });
+    }
+  }
+
+  Future<void> _cancel(Map<String, dynamic> request) async {
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: const Text('예약 요청을 취소할까요?'),
+              content: const Text('매장에 취소 상태가 바로 반영됩니다.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c, false),
+                    child: const Text('돌아가기')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(c, true),
+                    child: const Text('취소하기'))
+              ],
+            ));
+    if (ok != true) return;
+    try {
+      await waitingApi.cancelReservation(request['id'] as String);
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = waitingReady ? waitingApi.client.auth.currentUser : null;
+    if (loading) return const Center(child: CircularProgressIndicator());
+    if (user == null || user.isAnonymous) {
+      return Center(
+          child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.lock_outline, size: 42),
+          const SizedBox(height: 12),
+          const Text('로그인하면 예약 내역을 확인할 수 있어요.'),
+          const SizedBox(height: 12),
+          FilledButton(
+              onPressed: () async {
+                await Navigator.push<void>(context,
+                    MaterialPageRoute(builder: (_) => const AccountPage()));
+                _load();
+              },
+              child: const Text('로그인 / 회원가입'))
+        ]),
+      ));
+    }
+    if (error != null)
+      return Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(error!),
+        TextButton(onPressed: _load, child: const Text('다시 시도'))
+      ]));
+    if (items.isEmpty) return const Center(child: Text('아직 예약 요청이 없습니다.'));
+    return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: items.map((item) {
+              final status = switch (item['status']) {
+                'pending' => '매장 확인 중',
+                'accepted' => '예약 확정',
+                'declined' => '매장 미수락',
+                'cancelled' => '취소됨',
+                _ => '상태 확인 중'
+              };
+              return Card(
+                  color: Colors.white,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.all(16),
+                    title: Text(item['store_name'] as String? ?? '식당',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(
+                        '${item['visit_date']} ${item['visit_time']} · ${item['people']}명\n$status'),
+                    isThreeLine: true,
+                    trailing: ['pending', 'accepted'].contains(item['status'])
+                        ? TextButton(
+                            onPressed: () => _cancel(item),
+                            child: const Text('취소'))
+                        : null,
+                  ));
+            }).toList()));
+  }
+}
+
 class BookingPage extends StatefulWidget {
   final Restaurant r;
-  const BookingPage({super.key, required this.r});
+  final Future<Map<String, dynamic>> Function()? loadSchedule;
+  const BookingPage({super.key, required this.r, this.loadSchedule});
   @override
   State<BookingPage> createState() => _BookingPageState();
 }
 
 class _BookingPageState extends State<BookingPage> {
-  DateTime date = DateTime.now().add(const Duration(days: 1));
+  DateTime date =
+      DateUtils.dateOnly(DateTime.now().add(const Duration(days: 1)));
   int people = 2;
   String? time;
+  Map<String, dynamic>? schedule;
+  bool loading = true, busy = false;
+  String? error;
+  final customerName = TextEditingController();
+  final customerPhone = TextEditingController();
+
   String get dateText =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  List<String> get slots => schedule == null
+      ? []
+      : buildVisitSlots(
+          openTime: schedule!['visit_open_time'] as String,
+          closeTime: schedule!['visit_close_time'] as String,
+          intervalMinutes: (schedule!['visit_slot_minutes'] as num).toInt(),
+          visitDate: date);
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    customerName.dispose();
+    customerPhone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await (widget.loadSchedule?.call() ??
+          waitingApi.summary(widget.r.id));
+      if (mounted)
+        setState(() {
+          schedule = s;
+          loading = false;
+          error = null;
+          if (!slots.contains(time)) time = null;
+        });
+      final user = waitingReady ? waitingApi.client.auth.currentUser : null;
+      if (user != null && !user.isAnonymous) {
+        final p = await waitingApi.client
+            .from('profiles')
+            .select('display_name,phone')
+            .eq('id', user.id)
+            .maybeSingle();
+        if (mounted && p != null)
+          setState(() {
+            customerName.text = p['display_name'] as String? ?? '';
+            customerPhone.text = p['phone'] as String? ?? '';
+          });
+      }
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          loading = false;
+          error = waitingError(e);
+        });
+    }
+  }
+
+  Future<void> _chooseDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final selected = await showDatePicker(
+        context: context,
+        initialDate: date,
+        firstDate: today,
+        lastDate: today.add(const Duration(days: 90)),
+        helpText: '방문 날짜 선택',
+        confirmText: '선택');
+    if (selected != null && mounted)
+      setState(() {
+        date = DateUtils.dateOnly(selected);
+        if (!slots.contains(time)) time = null;
+      });
+  }
+
+  Future<void> _submit() async {
+    if (busy || time == null || schedule == null) return;
+    final user = waitingApi.client.auth.currentUser;
+    if (user == null || user.isAnonymous) {
+      await Navigator.push<void>(
+          context, MaterialPageRoute(builder: (_) => const AccountPage()));
+      if (mounted) setState(() {});
+      return;
+    }
+    if (customerName.text.trim().isEmpty || customerPhone.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('예약 확인을 위해 이름과 연락처를 입력해 주세요.')));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await waitingApi.client.from('profiles').upsert({
+        'id': user.id,
+        'display_name': customerName.text.trim(),
+        'phone': customerPhone.text.trim()
+      });
+      await waitingApi.reservationRequest(
+          widget.r.id, people, newRequestId(), dateText, time!);
+      if (!mounted) return;
+      await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+                title: const Text('예약 요청을 보냈어요'),
+                content: Text(
+                    '${widget.r.name}\n$dateText $time · $people명\n\n매장 확인 후 확정됩니다. 마이 > 예약에서 상태를 확인할 수 있어요.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('확인'))
+                ],
+              ));
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = waitingReady ? waitingApi.client.auth.currentUser : null;
+    final signedIn = user != null && !user.isAnonymous;
+    return Scaffold(
       appBar: AppBar(title: const Text('예약하기')),
-      body: ListView(padding: const EdgeInsets.all(20), children: [
-        Text(widget.r.name,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 26),
-        const Text('날짜',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(dateText),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: () async {
-              final d = await showDatePicker(
-                  context: context,
-                  initialDate: date,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(const Duration(days: 90)));
-              if (d != null) setState(() => date = d);
-            }),
-        const Divider(),
-        const SizedBox(height: 10),
-        const Text('인원',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        Row(children: [
-          IconButton(
-              onPressed: people > 1 ? () => setState(() => people--) : null,
-              icon: const Icon(Icons.remove_circle_outline)),
-          Text('$people명'),
-          IconButton(
-              onPressed: people < 8 ? () => setState(() => people++) : null,
-              icon: const Icon(Icons.add_circle_outline))
-        ]),
-        const Divider(),
-        const SizedBox(height: 10),
-        const Text('시간',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 12),
-        Wrap(
-            spacing: 8,
-            children: ['11:30', '12:00', '13:00', '17:30', '18:00', '19:00']
-                .map((t) => ChoiceChip(
-                    label: Text(t),
-                    selected: time == t,
-                    onSelected: (_) => setState(() => time = t)))
-                .toList()),
-        const SizedBox(height: 24),
-        const Text('취소 수수료: 없음 (데모)\n실제 식당에 전달되지 않으며 결제가 발생하지 않습니다.',
-            style: TextStyle(color: Colors.black54))
-      ]),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.all(20), children: [
+              Text(widget.r.name,
+                  style: const TextStyle(
+                      fontSize: 24, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text(error ??
+                  '예약 가능 시간 ${schedule?['visit_open_time']}–${schedule?['visit_close_time']} · ${(schedule?['visit_slot_minutes'] as num?)?.toInt() ?? 30}분 간격'),
+              const SizedBox(height: 22),
+              ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(dateText),
+                  subtitle: const Text('날짜'),
+                  trailing: const Icon(Icons.calendar_today),
+                  onTap: _chooseDate),
+              const Divider(),
+              const Text('인원',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              Row(children: [
+                IconButton(
+                    onPressed:
+                        people > 1 ? () => setState(() => people--) : null,
+                    icon: const Icon(Icons.remove_circle_outline)),
+                Text('$people명'),
+                IconButton(
+                    onPressed:
+                        people < 8 ? () => setState(() => people++) : null,
+                    icon: const Icon(Icons.add_circle_outline))
+              ]),
+              const Divider(),
+              const Text('시간',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              if (slots.isEmpty)
+                const Text('선택한 날짜에 남은 예약 시간이 없습니다. 다른 날짜를 선택해 주세요.'),
+              Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: slots
+                      .map((t) => ChoiceChip(
+                          label: Text(t),
+                          selected: time == t,
+                          onSelected: (_) => setState(() => time = t)))
+                      .toList()),
+              const SizedBox(height: 24),
+              if (signedIn) ...[
+                const Text('예약자 정보',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: customerName,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: '이름')),
+                const SizedBox(height: 10),
+                TextField(
+                    controller: customerPhone,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: '휴대폰 번호')),
+              ] else
+                OutlinedButton.icon(
+                    onPressed: () => Navigator.push<void>(context,
+                        MaterialPageRoute(builder: (_) => const AccountPage())),
+                    icon: const Icon(Icons.login),
+                    label: const Text('예약 요청 전 로그인')),
+              const SizedBox(height: 18),
+              const Text(
+                  '예약은 매장의 수락 후 확정됩니다. 현장 웨이팅은 도착 순서대로 별도 접수하며, 예약과는 다른 기능입니다.',
+                  style: TextStyle(color: Colors.black54)),
+            ]),
       bottomNavigationBar: SafeArea(
           child: Padding(
               padding: const EdgeInsets.all(16),
@@ -748,9 +888,8 @@ class _BookingPageState extends State<BookingPage> {
                   style: FilledButton.styleFrom(
                       backgroundColor: coral,
                       padding: const EdgeInsets.all(16)),
-                  onPressed: time == null
-                      ? null
-                      : () => reviewBooking(
-                          context, widget.r, people, dateText, time!),
-                  child: const Text('예약 내용 확인')))));
+                  onPressed: time == null || busy ? null : _submit,
+                  child: Text(busy ? '요청 중…' : '예약 요청 보내기')))),
+    );
+  }
 }

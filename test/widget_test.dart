@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:table_demo/account.dart';
 import 'package:table_demo/main.dart';
 
 void main() {
@@ -8,43 +9,27 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'waiting_tutorial_seen': true});
     store.favorites.clear();
-    store.bookings.clear();
     await store.load();
   });
-  test('찜과 예약이 저장되고 취소 상태가 유지된다', () async {
+  test('찜 목록은 기기에 저장된다', () async {
     store.toggle(1);
-    await store.save();
-    store.book(restaurants.first, 2, '2027-01-03', '18:00');
     await store.save();
     final copy = Store();
     await copy.load();
     expect(copy.favorites, contains(1));
-    expect(copy.bookings.single.time, '18:00');
-    copy.cancel(copy.bookings.single);
-    await copy.save();
-    final restored = Store();
-    await restored.load();
-    expect(restored.bookings.single.cancelled, isTrue);
   });
-  testWidgets('예약 시간 선택과 확정 전 확인', (tester) async {
-    await tester
-        .pumpWidget(MaterialApp(home: BookingPage(r: restaurants.first)));
-    expect(find.text('예약 내용 확인'), findsOneWidget);
-    expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '예약 내용 확인'))
-            .onPressed,
-        isNull);
-    await tester.tap(find.text('18:00'));
+  testWidgets('계정 화면에서 이메일 가입과 소셜 로그인을 선택할 수 있다', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: AccountPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('예약 내용 확인'));
+    expect(find.text('로그인'), findsNWidgets(2));
+    await tester.tap(find.text('회원가입'));
     await tester.pumpAndSettle();
-    expect(find.text('예약 내용을 확인해 주세요'), findsOneWidget);
-    expect(store.bookings, isEmpty);
-    await tester.tap(find.text('예약 확정'));
+    expect(find.text('이름'), findsOneWidget);
+    expect(find.text('이메일로 가입하기'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -520));
     await tester.pumpAndSettle();
-    expect(find.text('예약이 완료됐어요'), findsOneWidget);
-    expect(store.bookings.single.time, '18:00');
+    expect(find.text('Google로 계속하기'), findsOneWidget);
+    expect(find.text('카카오로 계속하기'), findsOneWidget);
   });
   testWidgets('검색어와 카테고리로 식당을 찾고 빈 결과 필터를 초기화한다', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -76,22 +61,14 @@ void main() {
     expect(find.text('플랫폼 관리자'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('예약 내역에서 취소를 확인한다', (tester) async {
+  testWidgets('예약 내역은 계정 로그인 후 불러온다', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    store.book(restaurants.first, 2, '2027-01-03', '18:00');
     await tester.pumpWidget(const MaterialApp(home: Shell()));
     await tester.pump();
     await tester.tap(find.text('예약').last);
     await tester.pumpAndSettle();
-    expect(find.text('예약 완료 (데모)'), findsNothing);
-    expect(find.textContaining('예약 완료 (데모)'), findsOneWidget);
-    await tester.tap(find.text('취소'));
-    await tester.pumpAndSettle();
-    expect(find.text('예약을 취소할까요?'), findsOneWidget);
-    await tester.tap(find.text('예약 취소'));
-    await tester.pumpAndSettle();
-    expect(store.bookings.single.cancelled, isTrue);
-    expect(find.textContaining('취소됨'), findsOneWidget);
+    expect(find.text('로그인하면 예약 내역을 확인할 수 있어요.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

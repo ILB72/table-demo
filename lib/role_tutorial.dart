@@ -55,14 +55,14 @@ class _RoleTutorialPageState extends State<RoleTutorialPage> {
   @override
   Widget build(BuildContext context) {
     final titles = widget.restaurant
-        ? ['대기 팀을 한곳에서 확인해요', '원격 접수를 조절해요', '호출하고 입장을 처리해요', '방문 신청을 확인해요']
+        ? ['대기 팀을 한곳에서 확인해요', '원격 접수를 조절해요', '호출하고 입장을 처리해요', '예약 요청을 확인해요']
         : ['운영 현황을 살펴봐요', '매장을 조건별로 찾아요', '상태를 확인해요', '권한 경계를 확인해요'];
     final notes = widget.restaurant
         ? [
             '현장·원격 접수가 같은 대기판에 모여요.',
             '접수를 열거나 닫으면 고객 화면에 바로 반영돼요.',
             '호출과 입장은 서로 다른 상태로 기록돼요.',
-            '수락하기 전에는 방문이 확정되지 않아요.'
+            '예약 요청을 수락하면 방문 일정이 확정돼요.'
           ]
         : [
             '전체 대기 현황과 매장 상태를 빠르게 확인해요.',
@@ -172,7 +172,7 @@ class _RoleTutorialPageState extends State<RoleTutorialPage> {
         _ => Card(
               child: ListTile(
             leading: const Icon(Icons.event_available, color: accent),
-            title: const Text('2명 방문 신청'),
+            title: const Text('12월 12일 18:00 · 2명 예약 요청'),
             subtitle:
                 Text(accepted ? '연습상 수락됨 · 실제 확정 아님' : '수락 전에는 방문이 확정되지 않음'),
             trailing: TextButton(
