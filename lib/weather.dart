@@ -8,8 +8,10 @@ class VisitWeather {
   final int temperature;
   final int rainChance;
   final int code;
+  final String issuedAt;
 
-  const VisitWeather(this.temperature, this.rainChance, this.code);
+  const VisitWeather(this.temperature, this.rainChance, this.code,
+      {this.issuedAt = ''});
 
   String get description => switch (code) {
         0 => '맑음',
@@ -55,34 +57,16 @@ class VisitWeather {
               ? '더운 날씨가 예상돼요. 이동 중 수분을 챙겨 주세요.'
               : '방문 시간대의 동네 예보예요.';
 
-  static VisitWeather? fromResponse(Map<String, dynamic> json,
-      {required String date, required String time}) {
-    final hourly = json['hourly'];
-    if (hourly is! Map<String, dynamic>) return null;
-    final times = hourly['time'];
-    final temperatures = hourly['temperature_2m'];
-    final rains = hourly['precipitation_probability'];
-    final codes = hourly['weather_code'];
-    if (times is! List ||
-        temperatures is! List ||
-        rains is! List ||
-        codes is! List) {
+  static VisitWeather? fromResponse(Map<String, dynamic> json) {
+    final temperature = json['temperature'];
+    final rainChance = json['rainChance'];
+    final weatherCode = json['weatherCode'];
+    if (temperature is! num || rainChance is! num || weatherCode is! num) {
       return null;
     }
-    final hour = time.split(':').first.padLeft(2, '0');
-    final index =
-        times.indexWhere((value) => value.toString() == '${date}T$hour:00');
-    if (index < 0 ||
-        index >= temperatures.length ||
-        index >= rains.length ||
-        index >= codes.length) {
-      return null;
-    }
-    final temperature = temperatures[index];
-    final rain = rains[index];
-    final code = codes[index];
-    if (temperature is! num || rain is! num || code is! num) return null;
-    return VisitWeather(temperature.round(), rain.round(), code.toInt());
+    return VisitWeather(temperature.round(), rainChance.round(),
+        weatherCode.toInt(),
+        issuedAt: json['issuedAt'] is String ? json['issuedAt'] as String : '');
   }
 }
 
@@ -132,28 +116,28 @@ class _VisitWeatherCardState extends State<VisitWeatherCard> {
   Future<VisitWeather?> _load() async {
     final day = DateUtils.dateOnly(widget.date);
     final today = DateUtils.dateOnly(DateTime.now());
-    if (day.isBefore(today) || day.difference(today).inDays > 15) return null;
+    if (day.isBefore(today) || day.difference(today).inDays > 3) return null;
 
-    final uri = Uri.https('api.open-meteo.com', '/v1/forecast', {
-      'latitude': widget.latitude.toStringAsFixed(4),
-      'longitude': widget.longitude.toStringAsFixed(4),
-      'hourly': 'temperature_2m,precipitation_probability,weather_code',
-      'start_date': _date,
-      'end_date': _date,
-      'timezone': 'Asia/Seoul',
-      'temperature_unit': 'celsius',
+    final uri = Uri.https('table-waiting-demo.vercel.app', '/api/weather', {
+      'lat': widget.latitude.toStringAsFixed(4),
+      'lon': widget.longitude.toStringAsFixed(4),
+      'date': _date,
+      'time': widget.time,
     });
     final response = await http.get(uri).timeout(const Duration(seconds: 8));
     if (response.statusCode != 200) {
-      throw Exception('날씨 정보를 불러오지 못했습니다.');
+      throw Exception(response.statusCode == 503
+          ? '기상청 인증키를 연결하면 예보를 볼 수 있어요.'
+          : '날씨 정보를 불러오지 못했습니다.');
     }
     final data = jsonDecode(response.body);
     if (data is! Map<String, dynamic>) return null;
-    return VisitWeather.fromResponse(data, date: _date, time: widget.time);
+    return VisitWeather.fromResponse(data);
   }
 
   Future<void> _openAttribution() async {
-    await launchUrl(Uri.https('open-meteo.com'),
+    await launchUrl(
+        Uri.https('www.data.go.kr', '/data/15084084/openapi.do'),
         mode: LaunchMode.externalApplication);
   }
 
@@ -187,9 +171,11 @@ class _VisitWeatherCardState extends State<VisitWeatherCard> {
                 ]),
                 const SizedBox(height: 12),
                 if (snapshot.hasError)
-                  const Text('날씨 정보를 가져오지 못했어요. 잠시 후 다시 확인해 주세요.'),
+                  Text(snapshot.error.toString().contains('인증키를 연결하면')
+                      ? '기상청 예보 연결을 준비하고 있어요.'
+                      : '날씨 정보를 가져오지 못했어요. 잠시 후 다시 확인해 주세요.'),
                 if (unavailable)
-                  const Text('방문일이 가까워지면 시간대별 예보를 확인할 수 있어요. (최대 16일)'),
+                  const Text('기상청 예보는 오늘부터 최대 3일 뒤까지 확인할 수 있어요.'),
                 if (snapshot.hasData && forecast == null)
                   const Text('선택한 시간대의 예보를 찾을 수 없어요.'),
                 if (forecast != null) ...[
@@ -206,6 +192,12 @@ class _VisitWeatherCardState extends State<VisitWeatherCard> {
                   ]),
                   const SizedBox(height: 8),
                   Text(forecast.visitTip),
+                  if (forecast.issuedAt.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text('기상청 ${forecast.issuedAt} 발표 예보',
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.black54)),
+                  ],
                 ],
                 const SizedBox(height: 4),
                 Align(
@@ -215,11 +207,11 @@ class _VisitWeatherCardState extends State<VisitWeatherCard> {
                     style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         foregroundColor: Colors.black54),
-                    child: const Text('Weather data by Open-Meteo',
+                    child: const Text('날씨 데이터: 기상청 · 공공데이터포털',
                         style: TextStyle(fontSize: 11)),
                   ),
                 ),
-                const Text('동네 기준 참고 예보이며 현지 날씨와 다를 수 있습니다.',
+                const Text('매장 인근 격자 기준 참고 예보이며 실제 날씨와 다를 수 있습니다.',
                     style: TextStyle(fontSize: 11, color: Colors.black54)),
               ],
             ),
