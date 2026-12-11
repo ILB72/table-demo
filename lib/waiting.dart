@@ -109,6 +109,38 @@ class WaitingApi {
         'p_close_time': closeTime,
         'p_slot_minutes': intervalMinutes
       });
+  Future<void> updateVisitInfo(int store, Map<String, String> values) =>
+      client.rpc('wait_manager_update_visit_info', params: {
+        'p_store': store,
+        'p_address': values['visit_address'],
+        'p_transit': values['transit_guide'],
+        'p_parking': values['parking_guide'],
+        'p_seating': values['seating_guide'],
+        'p_policy': values['reservation_policy'],
+      });
+  Future<void> watchReservationDate(int store, String date, int people) async =>
+      client.rpc('reservation_watch', params: {
+        'p_store': store,
+        'p_date': date,
+        'p_people': people,
+      });
+  Future<List<Map<String, dynamic>>> reservationWatches() async =>
+      _list(await client.rpc('reservation_watch_mine'));
+  Future<void> cancelReservationWatch(String id) async =>
+      client.rpc('reservation_watch_cancel', params: {'p_id': id});
+  Future<List<Map<String, dynamic>>> reservationAlerts() async =>
+      _list(await client.rpc('reservation_alerts_mine'));
+  Future<void> markReservationAlertRead(String id) async =>
+      client.rpc('reservation_alert_mark_read', params: {'p_id': id});
+  Future<Map<String, dynamic>> announceReservationOpening(
+          int store, String date, String time, int seats) async =>
+      Map<String, dynamic>.from(
+          await client.rpc('reservation_announce_opening', params: {
+        'p_store': store,
+        'p_date': date,
+        'p_time': time,
+        'p_seats': seats,
+      }) as Map);
   List<Map<String, dynamic>> _list(dynamic v) =>
       (v as List).map((x) => Map<String, dynamic>.from(x as Map)).toList();
 }
@@ -628,6 +660,106 @@ class VisitScheduleEditor extends StatefulWidget {
   State<VisitScheduleEditor> createState() => _VisitScheduleEditorState();
 }
 
+class VisitInformationEditor extends StatefulWidget {
+  final Map<String, dynamic> shop;
+  final bool saving;
+  final Future<void> Function(Map<String, String> values) onSave;
+
+  const VisitInformationEditor({
+    super.key,
+    required this.shop,
+    required this.saving,
+    required this.onSave,
+  });
+
+  @override
+  State<VisitInformationEditor> createState() => _VisitInformationEditorState();
+}
+
+class _VisitInformationEditorState extends State<VisitInformationEditor> {
+  late final address = TextEditingController(
+      text: widget.shop['visit_address'] as String? ?? '');
+  late final transit = TextEditingController(
+      text: widget.shop['transit_guide'] as String? ?? '');
+  late final parking = TextEditingController(
+      text: widget.shop['parking_guide'] as String? ?? '');
+  late final seating = TextEditingController(
+      text: widget.shop['seating_guide'] as String? ?? '');
+  late final policy = TextEditingController(
+      text: widget.shop['reservation_policy'] as String? ?? '');
+
+  @override
+  void dispose() {
+    address.dispose();
+    transit.dispose();
+    parking.dispose();
+    seating.dispose();
+    policy.dispose();
+    super.dispose();
+  }
+
+  Widget _field(String label, TextEditingController controller, int maxLength,
+          {int lines = 1, String? hint}) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: TextField(
+          controller: controller,
+          maxLength: maxLength,
+          maxLines: lines,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            border: const OutlineInputBorder(),
+            counterText: '',
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Card(
+        color: Colors.white,
+        child: ExpansionTile(
+          leading: const Icon(Icons.info_outline, color: _accent),
+          title: const Text('고객 방문 안내',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text('주소·교통·주차·예약 유의사항을 등록해 주세요.'),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            _field('도로명 주소', address, 200, hint: '예: 서울시 성동구 성수이로 00'),
+            _field('대중교통 안내', transit, 500,
+                lines: 2, hint: '가까운 역·출구와 도보 시간을 적어 주세요.'),
+            _field('주차 안내', parking, 500,
+                lines: 2, hint: '주차 가능 여부와 요금, 이용 방법을 안내해 주세요.'),
+            _field('좌석·편의시설', seating, 500,
+                lines: 2, hint: '유아 의자, 휠체어 접근, 좌석 특징 등을 적어 주세요.'),
+            _field('예약·취소 안내', policy, 1000,
+                lines: 3, hint: '예약 확정 기준, 늦을 때·취소 규정을 안내해 주세요.'),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                onPressed: widget.saving
+                    ? null
+                    : () => widget.onSave({
+                          'visit_address': address.text.trim(),
+                          'transit_guide': transit.text.trim(),
+                          'parking_guide': parking.text.trim(),
+                          'seating_guide': seating.text.trim(),
+                          'reservation_policy': policy.text.trim(),
+                        }),
+                icon: widget.saving
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.save_outlined, size: 18),
+                label: const Text('안내 저장'),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
 class _VisitScheduleEditorState extends State<VisitScheduleEditor> {
   late TimeOfDay openTime;
   late TimeOfDay closeTime;
@@ -907,6 +1039,155 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
     }
   }
 
+  Future<void> _saveVisitInfo(Map<String, String> values) async {
+    if (busy || selected == null) return;
+    setState(() => busy = true);
+    try {
+      await waitingApi.updateVisitInfo(selected!, values);
+      await _load();
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('고객 방문 안내를 저장했어요.')));
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _announceOpening(Map<String, dynamic> shop) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    var date = today.add(const Duration(days: 1));
+    var people = 2;
+    final initialSlots = buildVisitSlots(
+      openTime: shop['visit_open_time'] as String,
+      closeTime: shop['visit_close_time'] as String,
+      intervalMinutes: (shop['visit_slot_minutes'] as num).toInt(),
+      visitDate: date,
+    );
+    String? time = initialSlots.isEmpty ? null : initialSlots.first;
+    final opening = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final slots = buildVisitSlots(
+            openTime: shop['visit_open_time'] as String,
+            closeTime: shop['visit_close_time'] as String,
+            intervalMinutes: (shop['visit_slot_minutes'] as num).toInt(),
+            visitDate: date,
+          );
+          if (time != null && !slots.contains(time)) {
+            time = slots.isEmpty ? null : slots.first;
+          }
+          return AlertDialog(
+            title: const Text('예약 빈자리 알림'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('선택한 시간과 좌석 수에 맞는 알림 신청자에게 알려요. 예약은 자동 확정되지 않습니다.'),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                    '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}'),
+                subtitle: const Text('방문 날짜'),
+                trailing: const Icon(Icons.calendar_today),
+                onTap: () async {
+                  final chosen = await showDatePicker(
+                    context: context,
+                    initialDate: date,
+                    firstDate: today,
+                    lastDate: today.add(const Duration(days: 90)),
+                    helpText: '빈자리 날짜 선택',
+                  );
+                  if (chosen != null) {
+                    setDialogState(() {
+                      date = DateUtils.dateOnly(chosen);
+                      final available = buildVisitSlots(
+                        openTime: shop['visit_open_time'] as String,
+                        closeTime: shop['visit_close_time'] as String,
+                        intervalMinutes:
+                            (shop['visit_slot_minutes'] as num).toInt(),
+                        visitDate: date,
+                      );
+                      time = available.isEmpty ? null : available.first;
+                    });
+                  }
+                },
+              ),
+              DropdownButtonFormField<String>(
+                key: ValueKey(date.toIso8601String()),
+                initialValue: slots.contains(time) ? time : null,
+                decoration: const InputDecoration(labelText: '방문 시간'),
+                items: slots
+                    .map((slot) =>
+                        DropdownMenuItem(value: slot, child: Text(slot)))
+                    .toList(),
+                onChanged: slots.isEmpty
+                    ? null
+                    : (value) => setDialogState(() => time = value),
+              ),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Expanded(child: Text('안내할 좌석 수')),
+                IconButton(
+                    onPressed: people > 1
+                        ? () => setDialogState(() => people--)
+                        : null,
+                    icon: const Icon(Icons.remove_circle_outline)),
+                Text('$people석'),
+                IconButton(
+                    onPressed: people < 8
+                        ? () => setDialogState(() => people++)
+                        : null,
+                    icon: const Icon(Icons.add_circle_outline)),
+              ]),
+            ]),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('취소')),
+              FilledButton(
+                  onPressed: time == null
+                      ? null
+                      : () => Navigator.pop(dialogContext, {
+                            'date':
+                                '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+                            'time': time,
+                            'seats': people,
+                          }),
+                  child: const Text('알림 보내기')),
+            ],
+          );
+        },
+      ),
+    );
+    if (opening == null || selected == null || busy) return;
+    setState(() => busy = true);
+    try {
+      final result = await waitingApi.announceReservationOpening(
+        selected!,
+        opening['date'] as String,
+        opening['time'] as String,
+        opening['seats'] as int,
+      );
+      await _load();
+      if (mounted) {
+        final count = (result['notified_count'] as num?)?.toInt() ?? 0;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(count == 0
+                ? '조건에 맞는 알림 신청자가 없어요.'
+                : '$count명에게 앱 내 빈자리 알림을 보냈어요.')));
+      }
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isManager = shops.isNotEmpty;
@@ -994,6 +1275,11 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                   shop: s,
                                   saving: busy,
                                   onSave: _scheduleSettings),
+                              VisitInformationEditor(
+                                  key: ValueKey('guide-${s['id']}'),
+                                  shop: s,
+                                  saving: busy,
+                                  onSave: _saveVisitInfo),
                               FilledButton.tonal(
                                   onPressed: s['accepting'] == true
                                       ? () => Navigator.push(
@@ -1006,6 +1292,12 @@ class _WaitingManagerPageState extends State<WaitingManagerPage> {
                                                   channel: 'onsite')))
                                       : null,
                                   child: const Text('현장 접수 화면 열기')),
+                              FilledButton.tonalIcon(
+                                  onPressed:
+                                      busy ? null : () => _announceOpening(s),
+                                  icon: const Icon(
+                                      Icons.notifications_active_outlined),
+                                  label: const Text('예약 빈자리 알림 보내기')),
                               const SizedBox(height: 18),
                               const Text('예약 요청',
                                   style: TextStyle(

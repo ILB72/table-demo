@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'waiting.dart';
+import 'weather.dart';
 import 'account.dart';
 import 'role_tutorial.dart';
 import 'admin_dashboard.dart';
 import 'catalog.dart';
 export 'catalog.dart' show restaurants, Restaurant, coral;
+
+Future<void> _openKakaoMap(String address) async {
+  final uri = Uri.https(
+      'map.kakao.com', '/link/search/${Uri.encodeComponent(address.trim())}');
+  await launchUrl(uri, mode: LaunchMode.externalApplication);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -498,14 +506,7 @@ class Detail extends StatelessWidget {
               const SizedBox(height: 10),
               Text(r.description),
               const SizedBox(height: 24),
-              const Text('방문 안내',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 10),
-              Text('${r.area} · 샘플 주소', style: const TextStyle(height: 1.8)),
-              const Text('예약 가능 시간',
-                  style: TextStyle(height: 1.8, fontWeight: FontWeight.w600)),
-              StoreVisitHours(storeId: r.id),
-              const Text('표시된 정보는 데모용입니다.', style: TextStyle(height: 1.8)),
+              StoreVisitInfo(restaurant: r),
               const Divider(height: 36),
               const Text('메뉴',
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
@@ -536,6 +537,136 @@ class Detail extends StatelessWidget {
                   ])))));
 }
 
+class StoreVisitInfo extends StatefulWidget {
+  final Restaurant restaurant;
+  const StoreVisitInfo({super.key, required this.restaurant});
+
+  @override
+  State<StoreVisitInfo> createState() => _StoreVisitInfoState();
+}
+
+class _StoreVisitInfoState extends State<StoreVisitInfo> {
+  late Future<Map<String, dynamic>> info;
+
+  @override
+  void initState() {
+    super.initState();
+    info = waitingApi.summary(widget.restaurant.id);
+  }
+
+  @override
+  void didUpdateWidget(covariant StoreVisitInfo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.restaurant.id != widget.restaurant.id) {
+      info = waitingApi.summary(widget.restaurant.id);
+    }
+  }
+
+  Future<void> _openMap(String address) async {
+    await _openKakaoMap(address);
+  }
+
+  Widget _line(IconData icon, String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 19, color: const Color(0xff70635f)),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: const TextStyle(height: 1.45))),
+      ]),
+    );
+  }
+
+  String _updatedLabel(dynamic raw) {
+    if (raw is! String) return '';
+    final date = DateTime.tryParse(raw)?.toLocal();
+    if (date == null) return '';
+    return '안내 갱신 ${date.month}월 ${date.day}일';
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+        future: info,
+        builder: (context, snapshot) {
+          final data = snapshot.data;
+          return Card(
+            margin: const EdgeInsets.only(top: 14),
+            color: const Color(0xfffaf8f7),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('방문 안내',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text('${widget.restaurant.area} 일대 · 예약 가능 시간',
+                      style: const TextStyle(color: Colors.black54)),
+                  if (snapshot.connectionState == ConnectionState.waiting)
+                    const Padding(
+                        padding: EdgeInsets.only(top: 12),
+                        child: LinearProgressIndicator(minHeight: 2)),
+                  if (snapshot.hasError)
+                    const Padding(
+                        padding: EdgeInsets.only(top: 10),
+                        child: Text('방문 안내를 불러오지 못했습니다.')),
+                  if (data != null) ...[
+                    _line(Icons.schedule_outlined,
+                        '${data['visit_open_time']}–${data['visit_close_time']} · ${(data['visit_slot_minutes'] as num?)?.toInt() ?? 30}분 간격'),
+                    _line(
+                        Icons.place_outlined, data['visit_address'] as String?),
+                    _line(Icons.directions_subway_outlined,
+                        data['transit_guide'] as String?),
+                    _line(Icons.local_parking_outlined,
+                        data['parking_guide'] as String?),
+                    _line(Icons.event_seat_outlined,
+                        data['seating_guide'] as String?),
+                    _line(Icons.info_outline,
+                        data['reservation_policy'] as String?),
+                    if ((data['visit_address'] as String? ?? '')
+                        .trim()
+                        .isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: () => _openMap(
+                                (data['visit_address'] as String).trim()),
+                            icon: const Icon(Icons.map_outlined),
+                            label: const Text('카카오맵에서 위치 찾기'),
+                          ),
+                        ),
+                      ),
+                    if (_updatedLabel(data['info_updated_at']).isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(_updatedLabel(data['info_updated_at']),
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.black54)),
+                      ),
+                    if ((data['visit_address'] as String? ?? '').isEmpty &&
+                        (data['transit_guide'] as String? ?? '').isEmpty &&
+                        (data['parking_guide'] as String? ?? '').isEmpty &&
+                        (data['seating_guide'] as String? ?? '').isEmpty)
+                      const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text('매장이 상세 방문 안내를 아직 등록하지 않았어요.')),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text('표시 정보는 데모용이며 실제 방문 전 매장에 확인해 주세요.',
+                      style: TextStyle(fontSize: 11, color: Colors.black54)),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+}
+
 class MyReservationsPage extends StatefulWidget {
   const MyReservationsPage({super.key});
   @override
@@ -544,6 +675,8 @@ class MyReservationsPage extends StatefulWidget {
 
 class _MyReservationsPageState extends State<MyReservationsPage> {
   List<Map<String, dynamic>> items = [];
+  List<Map<String, dynamic>> watches = [];
+  List<Map<String, dynamic>> alerts = [];
   bool loading = true;
   String? error;
 
@@ -559,15 +692,21 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
       if (mounted)
         setState(() {
           items = [];
+          watches = [];
+          alerts = [];
           loading = false;
         });
       return;
     }
     try {
       final result = await waitingApi.reservations();
+      final watchRows = await waitingApi.reservationWatches();
+      final alertRows = await waitingApi.reservationAlerts();
       if (mounted)
         setState(() {
           items = result;
+          watches = watchRows;
+          alerts = alertRows;
           error = null;
           loading = false;
         });
@@ -606,6 +745,39 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
     }
   }
 
+  Future<void> _cancelWatch(Map<String, dynamic> watch) async {
+    try {
+      await waitingApi.cancelReservationWatch(watch['id'] as String);
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    }
+  }
+
+  Future<void> _openAlert(Map<String, dynamic> alert) async {
+    try {
+      if (alert['read'] != true) {
+        await waitingApi.markReservationAlertRead(alert['id'] as String);
+      }
+      final restaurant = restaurants
+          .firstWhere((item) => item.id == (alert['store_id'] as num).toInt());
+      final date = DateTime.tryParse(alert['visit_date'] as String? ?? '');
+      if (!mounted) return;
+      await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+              builder: (_) => BookingPage(
+                  r: restaurant, initialDate: date ?? DateTime.now())));
+      await _load();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = waitingReady ? waitingApi.client.auth.currentUser : null;
@@ -635,42 +807,89 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
         Text(error!),
         TextButton(onPressed: _load, child: const Text('다시 시도'))
       ]));
-    if (items.isEmpty) return const Center(child: Text('아직 예약 요청이 없습니다.'));
+    if (items.isEmpty && watches.isEmpty && alerts.isEmpty) {
+      return const Center(child: Text('예약 요청이나 알림 내역이 없습니다.'));
+    }
     return RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: items.map((item) {
-              final status = switch (item['status']) {
-                'pending' => '매장 확인 중',
-                'accepted' => '예약 확정',
-                'declined' => '매장 미수락',
-                'cancelled' => '취소됨',
-                _ => '상태 확인 중'
-              };
-              return Card(
-                  color: Colors.white,
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.all(16),
-                    title: Text(item['store_name'] as String? ?? '식당',
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(
-                        '${item['visit_date']} ${item['visit_time']} · ${item['people']}명\n$status'),
-                    isThreeLine: true,
-                    trailing: ['pending', 'accepted'].contains(item['status'])
-                        ? TextButton(
-                            onPressed: () => _cancel(item),
-                            child: const Text('취소'))
-                        : null,
-                  ));
-            }).toList()));
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('예약 요청',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          if (items.isEmpty)
+            const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('아직 예약 요청이 없습니다.')),
+          ...items.map((item) {
+            final status = switch (item['status']) {
+              'pending' => '매장 확인 중',
+              'accepted' => '예약 확정',
+              'declined' => '매장 미수락',
+              'cancelled' => '취소됨',
+              _ => '상태 확인 중'
+            };
+            return Card(
+                color: Colors.white,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.all(16),
+                  title: Text(item['store_name'] as String? ?? '식당',
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(
+                      '${item['visit_date']} ${item['visit_time']} · ${item['people']}명\n$status'),
+                  isThreeLine: true,
+                  trailing: ['pending', 'accepted'].contains(item['status'])
+                      ? TextButton(
+                          onPressed: () => _cancel(item),
+                          child: const Text('취소'))
+                      : null,
+                ));
+          }),
+          const Divider(height: 32),
+          const Text('빈자리 알림 신청',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const Text('매장이 좌석을 열고 알림을 보내면 이 화면에 표시됩니다.'),
+          if (watches.isEmpty)
+            const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('신청 중인 알림이 없습니다.')),
+          ...watches.map((watch) => Card(
+                child: ListTile(
+                  title:
+                      Text('${watch['store_name']} · ${watch['visit_date']}'),
+                  subtitle: Text('${watch['people']}명 · 날짜 중 빈자리 알림'),
+                  trailing: TextButton(
+                      onPressed: () => _cancelWatch(watch),
+                      child: const Text('취소')),
+                ),
+              )),
+          const Divider(height: 32),
+          const Text('받은 빈자리 알림',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          if (alerts.isEmpty)
+            const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('아직 받은 알림이 없습니다.')),
+          ...alerts.map((alert) => Card(
+                color: alert['read'] == true
+                    ? Colors.white
+                    : const Color(0xfffff4ef),
+                child: ListTile(
+                  title: Text(
+                      '${alert['store_name']} · ${alert['visit_date']} ${alert['visit_time']}'),
+                  subtitle: Text('${alert['seats']}석이 열렸어요. 알림은 예약 확정이 아닙니다.'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openAlert(alert),
+                ),
+              )),
+        ]));
   }
 }
 
 class BookingPage extends StatefulWidget {
   final Restaurant r;
+  final DateTime? initialDate;
   final Future<Map<String, dynamic>> Function()? loadSchedule;
-  const BookingPage({super.key, required this.r, this.loadSchedule});
+  const BookingPage(
+      {super.key, required this.r, this.initialDate, this.loadSchedule});
   @override
   State<BookingPage> createState() => _BookingPageState();
 }
@@ -699,6 +918,9 @@ class _BookingPageState extends State<BookingPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialDate != null) {
+      date = DateUtils.dateOnly(widget.initialDate!);
+    }
     _load();
   }
 
@@ -804,6 +1026,42 @@ class _BookingPageState extends State<BookingPage> {
     }
   }
 
+  Future<void> _watchDate() async {
+    var user = waitingReady ? waitingApi.client.auth.currentUser : null;
+    if (user == null || user.isAnonymous) {
+      await Navigator.push<void>(
+          context, MaterialPageRoute(builder: (_) => const AccountPage()));
+      user = waitingReady ? waitingApi.client.auth.currentUser : null;
+      if (user == null || user.isAnonymous || !mounted) return;
+    }
+    final confirm = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+              title: const Text('빈자리 알림을 신청할까요?'),
+              content: Text(
+                  '${widget.r.name} · $dateText · $people명\n\n매장이 이 날짜의 좌석을 열고 알림을 보낼 때 앱 안에서 확인할 수 있어요. 알림은 좌석을 예약하거나 확정하지 않습니다.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('닫기')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('알림 신청')),
+              ],
+            ));
+    if (confirm != true || !mounted) return;
+    try {
+      await waitingApi.watchReservationDate(widget.r.id, dateText, people);
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('알림 신청을 저장했어요. 마이 > 예약에서 관리할 수 있습니다.')));
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(waitingError(e))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = waitingReady ? waitingApi.client.auth.currentUser : null;
@@ -819,6 +1077,45 @@ class _BookingPageState extends State<BookingPage> {
               const SizedBox(height: 8),
               Text(error ??
                   '예약 가능 시간 ${schedule?['visit_open_time']}–${schedule?['visit_close_time']} · ${(schedule?['visit_slot_minutes'] as num?)?.toInt() ?? 30}분 간격'),
+              if ((schedule?['reservation_policy'] as String? ?? '')
+                  .trim()
+                  .isNotEmpty)
+                Card(
+                  color: const Color(0xfffff8ef),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.info_outline, color: coral),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: Text(
+                                  schedule!['reservation_policy'] as String)),
+                        ]),
+                  ),
+                ),
+              if ((schedule?['visit_address'] as String? ?? '')
+                  .trim()
+                  .isNotEmpty)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.place_outlined),
+                  title: Text(schedule!['visit_address'] as String),
+                  subtitle: Text([
+                    schedule!['transit_guide'],
+                    schedule!['parking_guide'],
+                  ]
+                      .whereType<String>()
+                      .where((text) => text.trim().isNotEmpty)
+                      .join('\n')),
+                  trailing: IconButton(
+                    tooltip: '카카오맵에서 위치 찾기',
+                    onPressed: () =>
+                        _openKakaoMap(schedule!['visit_address'] as String),
+                    icon: const Icon(Icons.map_outlined),
+                  ),
+                ),
               const SizedBox(height: 22),
               ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -855,6 +1152,23 @@ class _BookingPageState extends State<BookingPage> {
                           selected: time == t,
                           onSelected: (_) => setState(() => time = t)))
                       .toList()),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _watchDate,
+                icon: const Icon(Icons.notifications_none),
+                label: const Text('이 날짜 빈자리 알림 신청'),
+              ),
+              const Text('알림은 앱 안에 도착하며 예약이 자동 확정되지 않습니다.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+              if (time != null)
+                VisitWeatherCard(
+                  key: ValueKey('${widget.r.id}-$dateText-$time'),
+                  area: widget.r.area,
+                  latitude: widget.r.latitude,
+                  longitude: widget.r.longitude,
+                  date: date,
+                  time: time!,
+                ),
               const SizedBox(height: 24),
               if (signedIn) ...[
                 const Text('예약자 정보',
