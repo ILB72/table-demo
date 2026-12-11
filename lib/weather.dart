@@ -118,7 +118,10 @@ class _VisitWeatherCardState extends State<VisitWeatherCard> {
     final today = DateUtils.dateOnly(DateTime.now());
     if (day.isBefore(today) || day.difference(today).inDays > 3) return null;
 
-    final uri = Uri.https('table-waiting-demo.vercel.app', '/api/weather', {
+    final host = Uri.base.host.endsWith('.vercel.app')
+        ? Uri.base.host
+        : 'table-waiting-demo.vercel.app';
+    final uri = Uri.https(host, '/api/weather', {
       'lat': widget.latitude.toStringAsFixed(4),
       'lon': widget.longitude.toStringAsFixed(4),
       'date': _date,
